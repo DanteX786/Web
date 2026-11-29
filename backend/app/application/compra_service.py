@@ -10,9 +10,13 @@ class CompraService:
     - Todos los insumos deben existir.
     - Una compra debe tener al menos un insumo, y cada insumo aparece una sola vez.
     - El proveedor debe estar activo.
-    - El total y el stock los maneja la base de datos (trigger trg_detalle_compra_stock):
-      registrar una compra suma al stock; editarla o eliminarla lo corrige, y si lo
-      comprado ya se usó en producción, la base de datos rechaza la operación.
+    - El valor unitario se registra SIN IVA; cada línea lleva su tarifa (0, 5 o 19 %).
+    - Registrar una compra suma al stock (trigger trg_detalle_compra_stock).
+    - Una compra registrada NO se elimina ni se le cambian los insumos: se ANULA.
+      Anular descuenta del stock lo comprado; si esos insumos ya se usaron y no hay
+      stock suficiente, no se permite. La anulación es definitiva.
+    - De una compra registrada solo se puede corregir la cabecera (fecha, proveedor,
+      descripción). Una compra anulada ya no se puede modificar.
     """
 
     def __init__(self, repo: ICompraRepository):
@@ -29,11 +33,11 @@ class CompraService:
         if faltantes:
             raise NotFoundError(f"No existen los insumos: {', '.join(faltantes)}.")
 
-    def _linea(self, compra: Compra, id_insumo: str):
-        for d in compra.detalles:
-            if d.id_insumo == id_insumo:
-                return d
-        raise NotFoundError(f"La compra {compra.id} no tiene el insumo {id_insumo}.")
+    def _registrada(self, id_compra: str) -> Compra:
+        compra = self.obtener(id_compra)
+        if compra.anulada:
+            raise ConflictError(f"La compra {id_compra} está anulada y ya no se puede modificar.")
+        return compra
 
     # ---------- consultas ----------
     def listar(self, id_proveedor: str | None = None) -> list[Compra]:
@@ -45,7 +49,10 @@ class CompraService:
             raise NotFoundError(f"No existe la compra {id_compra}.")
         return compra
 
-    # ---------- compra completa ----------
+    def listar_insumos(self) -> list[dict]:
+        return self.repo.listar_insumos()
+
+    # ---------- escritura ----------
     def crear(self, datos: dict) -> Compra:
         detalles = datos.pop("detalles")
         ids = [d["id_insumo"] for d in detalles]
@@ -59,44 +66,17 @@ class CompraService:
         return self.repo.crear(datos, detalles)
 
     def actualizar(self, id_compra: str, datos: dict) -> Compra:
-        """Solo cambia la cabecera (fecha, proveedor, descripción)."""
-        self.obtener(id_compra)
+        """Solo cambia la cabecera (fecha, proveedor, descripción) de una compra registrada."""
+        self._registrada(id_compra)
         self._validar_proveedor(datos)
         return self.repo.actualizar_cabecera(id_compra, datos)
 
-    def eliminar(self, id_compra: str) -> None:
-        self.obtener(id_compra)
-        self.repo.eliminar(id_compra)
-
-    # ---------- líneas de detalle ----------
-    def agregar_detalle(self, id_compra: str, detalle: dict) -> Compra:
-        compra = self.obtener(id_compra)
-        if any(d.id_insumo == detalle["id_insumo"] for d in compra.detalles):
+    def anular(self, id_compra: str) -> Compra:
+        self._registrada(id_compra)
+        sin_stock = self.repo.insumos_sin_stock_para_anular(id_compra)
+        if sin_stock:
             raise ConflictError(
-                f"El insumo {detalle['id_insumo']} ya está en esta compra. Edite esa línea en lugar de agregarla otra vez."
+                "No se puede anular la compra: estos insumos ya se usaron y no hay stock "
+                f"suficiente para descontar: {', '.join(sin_stock)}."
             )
-        self._validar_insumos([detalle["id_insumo"]])
-        return self.repo.agregar_detalle(id_compra, detalle)
-
-    def actualizar_detalle(self, id_compra: str, id_insumo: str, cambios: dict) -> Compra:
-        compra = self.obtener(id_compra)
-        actual = self._linea(compra, id_insumo)
-        nuevo = {
-            "id_insumo": cambios.get("id_insumo") or actual.id_insumo,
-            "cantidad": cambios.get("cantidad", actual.cantidad),
-            "valor_unitario": cambios.get("valor_unitario", actual.valor_unitario),
-        }
-        if nuevo["id_insumo"] != id_insumo:
-            if any(d.id_insumo == nuevo["id_insumo"] for d in compra.detalles):
-                raise ConflictError(f"El insumo {nuevo['id_insumo']} ya está en esta compra.")
-            self._validar_insumos([nuevo["id_insumo"]])
-        return self.repo.reemplazar_detalle(id_compra, id_insumo, nuevo)
-
-    def eliminar_detalle(self, id_compra: str, id_insumo: str) -> Compra:
-        compra = self.obtener(id_compra)
-        self._linea(compra, id_insumo)  # lanza 404 si la línea no existe
-        if len(compra.detalles) == 1:
-            raise ConflictError(
-                "La compra debe tener al menos un insumo. Si quiere quitarlo, elimine la compra completa."
-            )
-        return self.repo.eliminar_detalle(id_compra, id_insumo)
+        return self.repo.anular(id_compra)
