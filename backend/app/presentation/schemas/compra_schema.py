@@ -1,5 +1,6 @@
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -14,16 +15,9 @@ def _limpiar(valor):
 class DetalleCompraCrear(BaseModel):
     id_insumo: str = Field(max_length=10)
     cantidad: int = Field(gt=0)
-    valor_unitario: Decimal = Field(gt=0, max_digits=10, decimal_places=2)
-
-    _limpiar_id = field_validator("id_insumo", mode="before")(lambda cls, v: _limpiar(v))
-
-
-class DetalleCompraActualizar(BaseModel):
-    """Campos opcionales: se puede cambiar el insumo, la cantidad o el valor."""
-    id_insumo: str | None = Field(default=None, max_length=10)
-    cantidad: int | None = Field(default=None, gt=0)
-    valor_unitario: Decimal | None = Field(default=None, gt=0, max_digits=10, decimal_places=2)
+    valor_unitario: Decimal = Field(gt=0, max_digits=10, decimal_places=2,
+                                    description="Precio por unidad SIN IVA")
+    iva_porcentaje: Literal[0, 5, 19] = Field(default=19, description="Tarifa de IVA: 0, 5 o 19 %")
 
     _limpiar_id = field_validator("id_insumo", mode="before")(lambda cls, v: _limpiar(v))
 
@@ -47,7 +41,7 @@ class CompraCrear(BaseModel):
 
 
 class CompraActualizar(BaseModel):
-    """Solo la cabecera. Los insumos se editan con los endpoints de /detalles."""
+    """Solo la cabecera. Los insumos de una compra registrada no se cambian."""
     fecha: date | None = None
     id_proveedor: str | None = Field(default=None, max_length=10)
     descripcion: str | None = Field(default=None, max_length=255)
@@ -73,14 +67,26 @@ class CompraActualizar(BaseModel):
         return valor
 
 
+class InsumoCompraRespuesta(BaseModel):
+    """Insumo como lo necesita el formulario de compra."""
+    id: str
+    nombre: str
+    unidad_medida: str | None
+    stock: int
+
+
 class DetalleCompraRespuesta(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id_insumo: str
     nombre_insumo: str | None
+    unidad_medida: str | None
     cantidad: int
-    valor_unitario: float
-    subtotal: float
+    valor_unitario: float   # sin IVA
+    iva_porcentaje: float
+    subtotal: float         # cantidad × valor unitario (sin IVA)
+    valor_iva: float
+    total: float            # subtotal + IVA
 
 
 class CompraRespuesta(BaseModel):
@@ -91,5 +97,9 @@ class CompraRespuesta(BaseModel):
     id_proveedor: str | None
     nombre_proveedor: str | None
     descripcion: str | None
-    total: float
+    estado: str
+    fecha_anulacion: datetime | None
+    subtotal: float         # sin IVA
+    iva: float
+    total: float            # con IVA
     detalles: list[DetalleCompraRespuesta]

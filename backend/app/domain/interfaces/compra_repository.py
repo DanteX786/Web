@@ -4,6 +4,9 @@ from app.domain.entities.compra import Compra
 
 
 class ICompraRepository(ABC):
+    """Una compra registrada no se borra ni se le cambian los insumos: solo se anula."""
+
+    # ---------- consultas ----------
     @abstractmethod
     def listar(self, id_proveedor: str | None = None) -> list[Compra]: ...
 
@@ -17,19 +20,20 @@ class ICompraRepository(ABC):
     def insumos_inexistentes(self, ids_insumos: list[str]) -> list[str]: ...
 
     @abstractmethod
+    def listar_insumos(self) -> list[dict]:
+        """Insumos para el formulario de compra (id, nombre, unidad de medida, stock)."""
+
+    @abstractmethod
+    def insumos_sin_stock_para_anular(self, id_compra: str) -> list[str]:
+        """Nombres de los insumos cuyo stock actual es menor a lo comprado (ya se usaron)."""
+
+    # ---------- escritura ----------
+    @abstractmethod
     def crear(self, cabecera: dict, detalles: list[dict]) -> Compra: ...
 
     @abstractmethod
     def actualizar_cabecera(self, id_compra: str, datos: dict) -> Compra | None: ...
 
     @abstractmethod
-    def agregar_detalle(self, id_compra: str, detalle: dict) -> Compra: ...
-
-    @abstractmethod
-    def reemplazar_detalle(self, id_compra: str, id_insumo_actual: str, detalle: dict) -> Compra: ...
-
-    @abstractmethod
-    def eliminar_detalle(self, id_compra: str, id_insumo: str) -> Compra: ...
-
-    @abstractmethod
-    def eliminar(self, id_compra: str) -> bool: ...
+    def anular(self, id_compra: str) -> Compra:
+        """Descuenta del stock lo comprado y marca la compra como Anulada."""

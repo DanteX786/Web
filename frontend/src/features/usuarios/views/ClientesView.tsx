@@ -1,6 +1,6 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { 
-  Plus, Trash2, Pencil, X, Search, AlertTriangle, CheckCircle, Mail
+  Plus, Trash2, Pencil, X, Search, AlertTriangle, Mail, RefreshCw
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { BotonExcel } from '../../../shared/components/BotonExcel';
@@ -21,7 +21,6 @@ const GOLD_LIGHT   = "#E6B84A";
 const DANGER       = "#DC3545";
 const DANGER_BG    = "#FDECEA";
 const DANGER_TXT   = "#721c24";
-const SUCCESS      = "#28A745";
 const SUCCESS_BG   = "#DCF7E6";
 const SUCCESS_TXT  = "#155724";
 
@@ -37,6 +36,21 @@ const mensajeError = (error: unknown, porDefecto: string): string => {
   }
   return porDefecto;
 };
+
+/** Quita tildes y pasa a minúsculas para comparar sin importar cómo se escriba. */
+const normalizar = (v: unknown) =>
+  String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+/** True si el texto buscado aparece en CUALQUIERA de los valores (igual que en remisiones/producción). */
+const coincide = (busqueda: string, valores: unknown[]) => {
+  const q = normalizar(busqueda).trim();
+  if (!q) return true;
+  return valores.some(v => normalizar(v).includes(q));
+};
+
+const PATRON_CORREO = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+type CampoCliente = 'nit' | 'nombre' | 'contacto' | 'direccion' | 'correo' | 'telefono';
 
 // ==========================================
 // COMPONENTES DE DISEÑO BASE COMPARTIDOS
@@ -106,17 +120,93 @@ export const TableShell: React.FC<{
   </div>
 );
 
-export const Field: React.FC<{ label: string; dark?: boolean; children: React.ReactNode }> = ({ label, dark, children }) => (
+export const Field: React.FC<{
+  label: string; dark?: boolean; children: React.ReactNode;
+  required?: boolean; error?: string | null;
+}> = ({ label, dark, children, required, error }) => (
   <div style={{ width: '100%' }}>
     <label style={{
       fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em',
       color: dark ? '#9A9A9A' : '#6B6B6B', display: 'block', marginBottom: 6
     }}>
-      {label}
+      {label}{required && <span style={{ color: DANGER, marginLeft: 3 }}>*</span>}
     </label>
     {children}
+    {error && (
+      <div style={{ color: DANGER, fontSize: 11, fontWeight: 600, marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
+        <AlertTriangle size={11} /> {error}
+      </div>
+    )}
   </div>
 );
+
+/** Ventana de confirmación dorada para cambios (mismo estilo que la de eliminar). */
+export const ConfirmCambio: React.FC<{
+  titulo: string;
+  children: React.ReactNode;
+  textoConfirmar: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+  cargando?: boolean;
+  dark?: boolean;
+}> = ({ titulo, children, textoConfirmar, onCancel, onConfirm, cargando, dark }) => {
+  const cardBg = dark ? '#1E1E1E' : '#FFFFFF';
+  const fg = dark ? '#F8F9FA' : '#121212';
+  return (
+    <div style={{
+      position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.55)',
+      display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100, padding: 16
+    }}>
+      <div style={{
+        width: '100%', maxWidth: 420, borderRadius: 16, backgroundColor: cardBg,
+        boxShadow: '0 20px 60px rgba(0,0,0,0.3)', overflow: 'hidden', textAlign: 'center', paddingBottom: 24
+      }}>
+        <div style={{ height: 4, background: `linear-gradient(135deg, ${GOLD}, ${GOLD_LIGHT})` }} />
+        <div style={{ padding: '24px 24px 0' }}>
+          <div style={{
+            width: 64, height: 64, borderRadius: '50%', background: `${GOLD}1F`,
+            display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px'
+          }}>
+            <RefreshCw size={26} color={GOLD} />
+          </div>
+          <h3 style={{ fontSize: 18, fontWeight: 800, color: fg, margin: '0 0 12px', fontFamily: 'Montserrat, sans-serif' }}>
+            {titulo}
+          </h3>
+          <div style={{
+            background: `${GOLD}12`, border: `1px solid ${GOLD}4D`,
+            borderRadius: 10, padding: '10px 14px', fontSize: 12,
+            color: fg, fontWeight: 600, marginBottom: 20, textAlign: 'left'
+          }}>
+            {children}
+          </div>
+          <div style={{ display: 'flex', gap: 12 }}>
+            <button
+              onClick={onCancel}
+              disabled={cargando}
+              style={{
+                flex: 1, padding: '10px', borderRadius: 8, border: '1px solid rgba(0,0,0,0.1)',
+                background: dark ? '#2A2A2A' : '#EAEAEA', color: fg, fontWeight: 600, fontSize: 13, cursor: 'pointer'
+              }}
+            >
+              Cancelar
+            </button>
+            <button
+              onClick={onConfirm}
+              disabled={cargando}
+              style={{
+                flex: 1, padding: '10px', borderRadius: 8, border: 'none',
+                background: `linear-gradient(135deg, ${GOLD}, ${GOLD_LIGHT})`, color: '#121212',
+                fontWeight: 700, fontSize: 13, cursor: cargando ? 'wait' : 'pointer', opacity: cargando ? 0.7 : 1
+              }}
+            >
+              {cargando ? 'Guardando...' : textoConfirmar}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 export const ConfirmDelete: React.FC<{
   onCancel: () => void;
@@ -218,14 +308,18 @@ export const ClientesView: React.FC<ClientesViewProps> = ({ dark = false }) => {
   const [formNit, setFormNit] = useState('');
   const [formTipoDoc, setFormTipoDoc] = useState<TipoDocumento>('NIT');
   const [formContacto, setFormContacto] = useState('');
-  const [formContrasena, setFormContrasena] = useState('');
   const [formDireccion, setFormDireccion] = useState('');
   const [formCorreo, setFormCorreo] = useState('');
   const [formTelefono, setFormTelefono] = useState('');
   const [formEstado, setFormEstado] = useState<EstadoCliente>('Activo');
-  // Cliente que llamó o vino al taller: se registra SIN contraseña y se le invita por correo
-  // a activar su cuenta cuando se le crea la primera remisión (tabla maestra de usuarios).
-  const [formSinCuenta, setFormSinCuenta] = useState(true);
+  // El taller NUNCA le pone contraseña al cliente: se registra sin cuenta y él mismo la crea
+  // con el enlace que le llega por correo (al crearle su primera remisión o con el botón de invitar).
+  const [tocados, setTocados] = useState<Partial<Record<CampoCliente, boolean>>>({});
+  const tocar = (campo: CampoCliente) => setTocados(t => (t[campo] ? t : { ...t, [campo]: true }));
+  // Confirmaciones antes de cambiar algo
+  const [confirmarEdicion, setConfirmarEdicion] = useState(false);
+  const [cambioEstado, setCambioEstado] = useState<{ cliente: Cliente; nuevo: EstadoCliente } | null>(null);
+  const [cambiandoEstado, setCambiandoEstado] = useState(false);
   const [paraInvitar, setParaInvitar] = useState<Cliente | null>(null);
   const [invitando, setInvitando] = useState(false);
 
@@ -262,8 +356,8 @@ export const ClientesView: React.FC<ClientesViewProps> = ({ dark = false }) => {
       setFormTelefono('');
       setFormEstado('Activo');
     }
-    setFormContrasena('');
-    setFormSinCuenta(true);
+    setTocados({});
+    setConfirmarEdicion(false);
     setModalForm(true);
   };
 
@@ -282,52 +376,83 @@ export const ClientesView: React.FC<ClientesViewProps> = ({ dark = false }) => {
     }
   };
 
-  const handleGuardarCliente = async () => {
-    if (!formNombre.trim() || !formNit.trim() || !formDireccion.trim() || !formCorreo.trim() || !formTelefono.trim()) {
-      toast.error('Todos los campos son obligatorios para guardar el cliente.');
-      return;
-    }
-    const problemaDoc = clienteEditar ? null : validarDocumento(formTipoDoc, formNit);
-    if (problemaDoc) { toast.error(problemaDoc); return; }
-    const problemaContacto = validarContacto(formTipoDoc, formContacto);
-    if (problemaContacto) { toast.error(problemaContacto); return; }
-    if (!clienteEditar && !formSinCuenta && formContrasena.length < 6) {
-      toast.error('La contraseña debe tener al menos 6 caracteres.');
-      return;
-    }
-    if (clienteEditar && formContrasena && formContrasena.length < 6) {
-      toast.error('La nueva contraseña debe tener al menos 6 caracteres.');
-      return;
-    }
+  const bg = dark ? "#121212" : "#F8F9FA";
+  const fg = dark ? "#F8F9FA" : "#121212";
+  const subtle = dark ? "#9A9A9A" : "#6B6B6B";
+  const cardBg = dark ? "#1E1E1E" : "#FFFFFF";
+  const inputBg = dark ? "#2A2A2A" : "#F3F3F5";
+  const borderNormal = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.08)";
 
-    const datos = {
-      nombre: formNombre.trim(),
-      ...(formTipoDoc === 'NIT' ? { nombre_contacto: formContacto.trim() } : {}),
-      direccion: formDireccion.trim(),
-      correo: formCorreo.trim(),
-      telefono: formTelefono.trim(),
-      estado: formEstado,
+  // Errores de cada campo, calculados en vivo mientras se escribe
+  const errores: Record<CampoCliente, string | null> = {
+    nit: clienteEditar ? null
+      : !formNit.trim() ? 'El número de documento es obligatorio.'
+      : validarDocumento(formTipoDoc, formNit),
+    nombre: !formNombre.trim()
+      ? (formTipoDoc === 'NIT' ? 'La razón social es obligatoria.' : 'El nombre es obligatorio.')
+      : formNombre.trim().length < 2 ? 'Debe tener al menos 2 letras.' : null,
+    contacto: formTipoDoc === 'NIT' ? validarContacto(formTipoDoc, formContacto) : null,
+    direccion: !formDireccion.trim() ? 'La dirección es obligatoria.'
+      : formDireccion.trim().length < 5 ? 'Escriba la dirección completa (mínimo 5 caracteres).' : null,
+    correo: !formCorreo.trim() ? 'El correo es obligatorio.'
+      : !PATRON_CORREO.test(formCorreo.trim()) ? 'Escriba un correo válido, por ejemplo nombre@gmail.com.' : null,
+    telefono: !formTelefono.trim() ? 'El teléfono es obligatorio.'
+      : formTelefono.length < 7 ? 'Debe tener al menos 7 dígitos.'
+      : formTelefono.length > 20 ? 'Máximo 20 dígitos.' : null,
+  };
+  const hayErrores = Object.values(errores).some(Boolean);
+  /** El error se muestra apenas el usuario toca el campo (escribe o sale de él). */
+  const errorVisible = (campo: CampoCliente) => (tocados[campo] ? errores[campo] : null);
+  const borde = (campo: CampoCliente) => errorVisible(campo) ? `1.5px solid ${DANGER}` : `1px solid ${borderNormal}`;
+
+  const datosFormulario = () => ({
+    nombre: formNombre.trim(),
+    ...(formTipoDoc === 'NIT' ? { nombre_contacto: formContacto.trim() } : {}),
+    direccion: formDireccion.trim(),
+    correo: formCorreo.trim(),
+    telefono: formTelefono.trim(),
+    estado: formEstado,
+  });
+
+  /** Lista de lo que cambió al editar, para mostrarlo en la confirmación. */
+  const cambiosEdicion = (): { campo: string; antes: string; despues: string }[] => {
+    if (!clienteEditar) return [];
+    const lista: { campo: string; antes: string; despues: string }[] = [];
+    const comparar = (campo: string, antes: string | null | undefined, despues: string) => {
+      if ((antes ?? '').trim() !== despues.trim()) lista.push({ campo, antes: antes || '—', despues: despues || '—' });
     };
+    comparar(formTipoDoc === 'NIT' ? 'Razón social' : 'Nombre', clienteEditar.nombre, formNombre);
+    if (formTipoDoc === 'NIT') comparar('Persona de contacto', clienteEditar.nombre_contacto, formContacto);
+    comparar('Dirección', clienteEditar.direccion, formDireccion);
+    comparar('Correo', clienteEditar.correo, formCorreo);
+    comparar('Teléfono', clienteEditar.telefono, formTelefono);
+    comparar('Estado', clienteEditar.estado, formEstado);
+    return lista;
+  };
+
+  /** Botón Guardar: valida y, si es una edición, pide confirmación antes de guardar. */
+  const handleGuardarCliente = async () => {
+    if (hayErrores) {
+      setTocados({ nit: true, nombre: true, contacto: true, direccion: true, correo: true, telefono: true });
+      toast.error('Revise los campos marcados en rojo.');
+      return;
+    }
+    if (clienteEditar) {
+      if (cambiosEdicion().length === 0) {
+        toast.info('No hay cambios para guardar.');
+        return;
+      }
+      setConfirmarEdicion(true);
+      return;
+    }
 
     setGuardando(true);
     try {
-      if (clienteEditar) {
-        const actualizado = await clienteService.actualizar(clienteEditar.nit, {
-          ...datos,
-          ...(formContrasena ? { contrasena: formContrasena } : {}),
-        });
-        setClientes(clientes.map(c => c.nit === actualizado.nit ? actualizado : c));
-        toast.success('Cliente actualizado exitosamente');
-      } else {
-        const nuevo = await clienteService.crear({
-          ...datos, tipo_documento: formTipoDoc, nit: limpiarDocumento(formTipoDoc, formNit),
-          ...(formSinCuenta ? {} : { contrasena: formContrasena }),
-        });
-        setClientes([...clientes, nuevo].sort((a, b) => a.nombre.localeCompare(b.nombre)));
-        toast.success(formSinCuenta
-          ? 'Cliente registrado sin cuenta. Al crearle su primera remisión le llegará el correo para activarla.'
-          : 'Nuevo cliente registrado con éxito');
-      }
+      const nuevo = await clienteService.crear({
+        ...datosFormulario(), tipo_documento: formTipoDoc, nit: limpiarDocumento(formTipoDoc, formNit),
+      });
+      setClientes([...clientes, nuevo].sort((a, b) => a.nombre.localeCompare(b.nombre)));
+      toast.success('Cliente registrado. Al crearle su primera remisión le llegará un correo para crear su contraseña.');
       setModalForm(false);
     } catch (error) {
       toast.error(mensajeError(error, 'No se pudo guardar el cliente.'));
@@ -336,13 +461,37 @@ export const ClientesView: React.FC<ClientesViewProps> = ({ dark = false }) => {
     }
   };
 
-  const handleEstadoInline = async (nit: string, nuevoEstado: EstadoCliente) => {
+  /** Se ejecuta al confirmar la ventana "¿Guardar cambios?". */
+  const guardarEdicion = async () => {
+    if (!clienteEditar) return;
+    setGuardando(true);
     try {
-      const actualizado = await clienteService.cambiarEstado(nit, nuevoEstado);
-      setClientes(clientes.map(c => c.nit === nit ? actualizado : c));
-      toast.success(`Estado actualizado a ${nuevoEstado}`);
+      const actualizado = await clienteService.actualizar(clienteEditar.nit, datosFormulario());
+      setClientes(clientes.map(c => c.nit === actualizado.nit ? actualizado : c));
+      toast.success('Cliente actualizado exitosamente');
+      setConfirmarEdicion(false);
+      setModalForm(false);
+    } catch (error) {
+      toast.error(mensajeError(error, 'No se pudo guardar el cliente.'));
+      setConfirmarEdicion(false);
+    } finally {
+      setGuardando(false);
+    }
+  };
+
+  /** Se ejecuta al confirmar el cambio de estado desde la tabla. */
+  const confirmarCambioEstado = async () => {
+    if (!cambioEstado) return;
+    setCambiandoEstado(true);
+    try {
+      const actualizado = await clienteService.cambiarEstado(cambioEstado.cliente.nit, cambioEstado.nuevo);
+      setClientes(clientes.map(c => c.nit === actualizado.nit ? actualizado : c));
+      toast.success(`Estado actualizado a ${cambioEstado.nuevo}`);
     } catch (error) {
       toast.error(mensajeError(error, 'No se pudo cambiar el estado.'));
+    } finally {
+      setCambiandoEstado(false);
+      setCambioEstado(null);
     }
   };
 
@@ -360,15 +509,12 @@ export const ClientesView: React.FC<ClientesViewProps> = ({ dark = false }) => {
   };
 
   // Filtrado optimizado para la tabla y las sugerencias desplegables
-  const clientesFiltrados = clientes.filter(c => {
-    const query = busqueda.toLowerCase().trim();
-    if (!query) return true;
-    return (
-      c.nit.toLowerCase().includes(query) ||
-      c.nombre.toLowerCase().includes(query) ||
-      c.correo.toLowerCase().includes(query)
-    );
-  });
+  // Busca el texto en TODAS las columnas del cliente (ej: "re" encuentra "Andrés", "Cra 45", "correo@...")
+  const clientesFiltrados = useMemo(() => clientes.filter(c => coincide(busqueda, [
+    c.nit, c.tipo_documento, TIPOS_DOCUMENTO.find(t => t.valor === c.tipo_documento)?.etiqueta,
+    c.nombre, c.nombre_contacto, c.direccion, c.correo, c.telefono,
+    c.estado, c.estado_cuenta, c.origen,
+  ])), [clientes, busqueda]);
 
   // Lógica para seccionar los datos por página
   const [currentPage, setCurrentPage] = useState(1);
@@ -377,6 +523,8 @@ export const ClientesView: React.FC<ClientesViewProps> = ({ dark = false }) => {
   const indexOfFirstItem = indexOfLastItem - itemsPerPage;
   const currentClientes = clientesFiltrados.slice(indexOfFirstItem, indexOfLastItem);
   const totalPages = Math.ceil(clientesFiltrados.length / itemsPerPage);
+  // Al buscar se vuelve a la página 1 (si no, la tabla podía quedar vacía en una página alta)
+  useEffect(() => { setCurrentPage(1); }, [busqueda]);
 
   /** Exporta los clientes de la tabla (con la búsqueda aplicada, todas las páginas). */
   const descargarExcel = () => exportarExcel({
@@ -397,13 +545,6 @@ export const ClientesView: React.FC<ClientesViewProps> = ({ dark = false }) => {
     ],
   });
 
-  const bg = dark ? "#121212" : "#F8F9FA";
-  const fg = dark ? "#F8F9FA" : "#121212";
-  const subtle = dark ? "#9A9A9A" : "#6B6B6B";
-  const cardBg = dark ? "#1E1E1E" : "#FFFFFF";
-  const inputBg = dark ? "#2A2A2A" : "#F3F3F5";
-  const borderNormal = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.08)";
-
   return (
     <div style={{ backgroundColor: bg, color: fg, minHeight: '100vh', padding: 24, fontFamily: 'Montserrat, sans-serif' }}>
       
@@ -420,7 +561,7 @@ export const ClientesView: React.FC<ClientesViewProps> = ({ dark = false }) => {
             <Search size={14} color={subtle} style={{ position: 'absolute', left: 12, zIndex: 2 }} />
             <input
               type="text"
-              placeholder="Buscar por NIT, nombre o correo..."
+              placeholder="Buscar..."
               value={busqueda}
               onChange={(e) => {
                 setBusqueda(e.target.value);
@@ -430,7 +571,7 @@ export const ClientesView: React.FC<ClientesViewProps> = ({ dark = false }) => {
               style={{
                 padding: '8px 12px 8px 36px', borderRadius: 8,
                 border: `1px solid ${dark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.08)'}`,
-                background: inputBg, color: fg, fontSize: 13, outline: 'none',
+                background: cardBg, color: fg, fontSize: 13, outline: 'none',
                 fontFamily: 'Montserrat, sans-serif', width: 220
               }}
             />
@@ -530,7 +671,7 @@ export const ClientesView: React.FC<ClientesViewProps> = ({ dark = false }) => {
                 <td style={{ padding: '12px 14px' }}>
                   <select
                     value={cli.estado}
-                    onChange={(e) => handleEstadoInline(cli.nit, e.target.value as EstadoCliente)}
+                    onChange={(e) => setCambioEstado({ cliente: cli, nuevo: e.target.value as EstadoCliente })}
                     style={{
                       backgroundColor: isActive ? SUCCESS_BG : DANGER_BG,
                       color: isActive ? SUCCESS_TXT : DANGER_TXT,
@@ -643,7 +784,7 @@ export const ClientesView: React.FC<ClientesViewProps> = ({ dark = false }) => {
 
             <div style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 16, maxHeight: '80vh', overflowY: 'auto' }}>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-                <Field label={clienteEditar ? 'Tipo de documento (no editable)' : 'Tipo de documento'} dark={dark}>
+                <Field label={clienteEditar ? 'Tipo de documento (no editable)' : 'Tipo de documento'} dark={dark} required={!clienteEditar}>
                   <select
                     disabled={!!clienteEditar}
                     value={formTipoDoc}
@@ -653,20 +794,21 @@ export const ClientesView: React.FC<ClientesViewProps> = ({ dark = false }) => {
                     {TIPOS_DOCUMENTO.map(t => <option key={t.valor} value={t.valor}>{t.etiqueta}</option>)}
                   </select>
                 </Field>
-                <Field label={clienteEditar ? 'Número de documento (no editable)' : 'Número de documento'} dark={dark}>
+                <Field label={clienteEditar ? 'Número de documento (no editable)' : 'Número de documento'} dark={dark} required={!clienteEditar} error={errorVisible('nit')}>
                   <input
                     type="text"
                     disabled={!!clienteEditar}
                     placeholder={{ NIT: '900123456-1', CC: '10458231', CE: '1234567', PA: 'AB123456', PPT: '1234567' }[formTipoDoc]}
                     value={formNit}
-                    onChange={(e) => setFormNit(limpiarDocumento(formTipoDoc, e.target.value))}
-                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, fontSize: 13, backgroundColor: inputBg, color: clienteEditar ? subtle : fg, border: `1px solid ${borderNormal}`, outline: 'none', boxSizing: 'border-box' }}
+                    onChange={(e) => { setFormNit(limpiarDocumento(formTipoDoc, e.target.value)); tocar('nit'); }}
+                    onBlur={() => tocar('nit')}
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, fontSize: 13, backgroundColor: inputBg, color: clienteEditar ? subtle : fg, border: borde('nit'), outline: 'none', boxSizing: 'border-box' }}
                   />
                 </Field>
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: formTipoDoc === 'NIT' ? '1fr 1fr' : '1fr', gap: 16 }}>
-                <Field label={formTipoDoc === 'NIT' ? 'Razón social' : 'Nombre (Solo Letras)'} dark={dark}>
+                <Field label={formTipoDoc === 'NIT' ? 'Razón social' : 'Nombre (Solo Letras)'} dark={dark} required error={errorVisible('nombre')}>
                   <input
                     type="text"
                     placeholder="Nombre del cliente"
@@ -674,45 +816,50 @@ export const ClientesView: React.FC<ClientesViewProps> = ({ dark = false }) => {
                     onChange={(e) => {
                       const valorLimpio = e.target.value.replace(/[^a-zA-ZáéíóúÁÉÍÓÚñÑ\s]/g, '');
                       setFormNombre(valorLimpio);
+                      tocar('nombre');
                     }}
-                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, fontSize: 13, backgroundColor: inputBg, color: fg, border: `1px solid ${borderNormal}`, outline: 'none', boxSizing: 'border-box' }}
+                    onBlur={() => tocar('nombre')}
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, fontSize: 13, backgroundColor: inputBg, color: fg, border: borde('nombre'), outline: 'none', boxSizing: 'border-box' }}
                   />
                 </Field>
                 {formTipoDoc === 'NIT' && (
-                  <Field label="Nombre de la persona a contactar" dark={dark}>
+                  <Field label="Nombre de la persona a contactar" dark={dark} required error={errorVisible('contacto')}>
                     <input
                       type="text"
                       maxLength={100}
                       placeholder="Ej: María Gómez"
                       value={formContacto}
-                      onChange={(e) => setFormContacto(e.target.value.replace(/[^a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s.'-]/g, ''))}
-                      style={{ width: '100%', padding: '9px 12px', borderRadius: 8, fontSize: 13, backgroundColor: inputBg, color: fg, border: `1px solid ${borderNormal}`, outline: 'none', boxSizing: 'border-box' }}
+                      onChange={(e) => { setFormContacto(e.target.value.replace(/[^a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s.'-]/g, '')); tocar('contacto'); }}
+                      onBlur={() => tocar('contacto')}
+                      style={{ width: '100%', padding: '9px 12px', borderRadius: 8, fontSize: 13, backgroundColor: inputBg, color: fg, border: borde('contacto'), outline: 'none', boxSizing: 'border-box' }}
                     />
                   </Field>
                 )}
               </div>
 
-              <Field label="Dirección" dark={dark}>
+              <Field label="Dirección" dark={dark} required error={errorVisible('direccion')}>
                 <input
                   type="text"
                   placeholder="Ej: Cra 45 #20-432"
                   value={formDireccion}
-                  onChange={(e) => setFormDireccion(e.target.value)}
-                  style={{ width: '100%', padding: '9px 12px', borderRadius: 8, fontSize: 13, backgroundColor: inputBg, color: fg, border: `1px solid ${borderNormal}`, outline: 'none', boxSizing: 'border-box' }}
+                  onChange={(e) => { setFormDireccion(e.target.value); tocar('direccion'); }}
+                  onBlur={() => tocar('direccion')}
+                  style={{ width: '100%', padding: '9px 12px', borderRadius: 8, fontSize: 13, backgroundColor: inputBg, color: fg, border: borde('direccion'), outline: 'none', boxSizing: 'border-box' }}
                 />
               </Field>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-                <Field label="Correo" dark={dark}>
+                <Field label="Correo" dark={dark} required error={errorVisible('correo')}>
                   <input
                     type="email"
                     placeholder="correo@gmail.com"
                     value={formCorreo}
-                    onChange={(e) => setFormCorreo(e.target.value)}
-                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, fontSize: 13, backgroundColor: inputBg, color: fg, border: `1px solid ${borderNormal}`, outline: 'none', boxSizing: 'border-box' }}
+                    onChange={(e) => { setFormCorreo(e.target.value); tocar('correo'); }}
+                    onBlur={() => tocar('correo')}
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, fontSize: 13, backgroundColor: inputBg, color: fg, border: borde('correo'), outline: 'none', boxSizing: 'border-box' }}
                   />
                 </Field>
-                <Field label="Teléfono (Solo Números)" dark={dark}>
+                <Field label="Teléfono (Solo Números)" dark={dark} required error={errorVisible('telefono')}>
                   <input
                     type="text"
                     placeholder="3000000000"
@@ -720,43 +867,22 @@ export const ClientesView: React.FC<ClientesViewProps> = ({ dark = false }) => {
                     onChange={(e) => {
                       const valorLimpio = e.target.value.replace(/\D/g, '');
                       setFormTelefono(valorLimpio);
+                      tocar('telefono');
                     }}
-                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, fontSize: 13, backgroundColor: inputBg, color: fg, border: `1px solid ${borderNormal}`, outline: 'none', boxSizing: 'border-box' }}
+                    onBlur={() => tocar('telefono')}
+                    maxLength={20}
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, fontSize: 13, backgroundColor: inputBg, color: fg, border: borde('telefono'), outline: 'none', boxSizing: 'border-box' }}
                   />
                 </Field>
               </div>
 
-              {!clienteEditar && (
-                <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 12, color: fg, cursor: 'pointer' }}>
-                  <input type="checkbox" checked={!formSinCuenta} onChange={(e) => setFormSinCuenta(!e.target.checked)}
-                    style={{ marginTop: 2, accentColor: GOLD }} />
-                  <span>
-                    <b>Asignarle una contraseña ahora</b>
-                    <span style={{ display: 'block', color: subtle, marginTop: 2 }}>
-                      Si no la marcas, el cliente queda sin cuenta y le enviamos un correo para que él mismo la active.
-                    </span>
-                  </span>
-                </label>
-              )}
-
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-                {!clienteEditar && formSinCuenta ? (
-                  <div style={{ fontSize: 12, color: subtle, background: `${GOLD}12`, border: `1px solid ${GOLD}40`, borderRadius: 8, padding: '10px 12px', alignSelf: 'end' }}>
-                    Sin contraseña: con su primera remisión le llegará un correo para activar su cuenta.
-                  </div>
-                ) : (
-                <Field label={clienteEditar ? 'Nueva contraseña (opcional)' : 'Contraseña'} dark={dark}>
-                  <input
-                    type="password"
-                    autoComplete="new-password"
-                    placeholder={clienteEditar ? 'Dejar vacío para no cambiarla' : 'Mínimo 6 caracteres'}
-                    value={formContrasena}
-                    onChange={(e) => setFormContrasena(e.target.value)}
-                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, fontSize: 13, backgroundColor: inputBg, color: fg, border: `1px solid ${borderNormal}`, outline: 'none', boxSizing: 'border-box' }}
-                  />
-                </Field>
-                )}
-                <Field label="Estado" dark={dark}>
+                <div style={{ fontSize: 12, color: subtle, background: `${GOLD}12`, border: `1px solid ${GOLD}40`, borderRadius: 8, padding: '10px 12px', alignSelf: 'end' }}>
+                  {clienteEditar
+                    ? 'La contraseña la administra el propio cliente desde su cuenta.'
+                    : 'El cliente crea su propia contraseña con el enlace que le llega al correo.'}
+                </div>
+                <Field label="Estado" dark={dark} required>
                   <select
                     value={formEstado}
                     onChange={(e) => setFormEstado(e.target.value as EstadoCliente)}
@@ -769,7 +895,10 @@ export const ClientesView: React.FC<ClientesViewProps> = ({ dark = false }) => {
               </div>
             </div>
 
-            <div style={{ padding: '16px 24px', borderTop: `1px solid ${GOLD}25`, display: 'flex', justifyContent: 'flex-end', gap: 12, backgroundColor: dark ? '#252525' : '#FAFAFA' }}>
+            <div style={{ padding: '16px 24px', borderTop: `1px solid ${GOLD}25`, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 12, backgroundColor: dark ? '#252525' : '#FAFAFA' }}>
+              <span style={{ marginRight: 'auto', fontSize: 11, color: subtle }}>
+                <span style={{ color: DANGER }}>*</span> Campos obligatorios
+              </span>
               <button
                 onClick={() => setModalForm(false)}
                 style={{
@@ -789,14 +918,14 @@ export const ClientesView: React.FC<ClientesViewProps> = ({ dark = false }) => {
                   cursor: guardando ? 'wait' : 'pointer', opacity: guardando ? 0.7 : 1
                 }}
               >
-                {guardando ? 'Guardando...' : 'Guardar'}
+                {guardando ? 'Guardando...' : clienteEditar ? 'Guardar cambios' : 'Guardar'}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* MODAL ELIMINAR */}
+      {/* MODAL INVITAR */}
       {paraInvitar && (
         <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100, padding: 16 }}>
           <div style={{ width: '100%', maxWidth: 440, borderRadius: 16, backgroundColor: cardBg, padding: 28, textAlign: 'center', fontFamily: 'Montserrat, sans-serif' }}>
@@ -822,6 +951,40 @@ export const ClientesView: React.FC<ClientesViewProps> = ({ dark = false }) => {
         </div>
       )}
 
+      {confirmarEdicion && clienteEditar && (
+        <ConfirmCambio
+          titulo="¿Guardar los cambios?"
+          textoConfirmar="Sí, guardar"
+          dark={dark}
+          cargando={guardando}
+          onCancel={() => setConfirmarEdicion(false)}
+          onConfirm={guardarEdicion}
+        >
+          <div style={{ marginBottom: 8 }}>Se modificarán estos datos de <b>{clienteEditar.nombre}</b>:</div>
+          {cambiosEdicion().map(c => (
+            <div key={c.campo} style={{ fontSize: 12, padding: '4px 0', borderTop: `1px dashed ${GOLD}40` }}>
+              <b>{c.campo}:</b>{' '}
+              <span style={{ textDecoration: 'line-through', opacity: 0.6 }}>{c.antes}</span>{' → '}
+              <span style={{ color: GOLD }}>{c.despues}</span>
+            </div>
+          ))}
+        </ConfirmCambio>
+      )}
+
+      {cambioEstado && (
+        <ConfirmCambio
+          titulo="¿Cambiar el estado?"
+          textoConfirmar="Sí, cambiar"
+          dark={dark}
+          cargando={cambiandoEstado}
+          onCancel={() => setCambioEstado(null)}
+          onConfirm={confirmarCambioEstado}
+        >
+          El cliente <b>{cambioEstado.cliente.nombre}</b> pasará de{' '}
+          <b>{cambioEstado.cliente.estado.toUpperCase()}</b> a <b style={{ color: GOLD }}>{cambioEstado.nuevo.toUpperCase()}</b>.
+        </ConfirmCambio>
+      )}
+
       {modalDelete && (
         <ConfirmDelete
           message={`Esta acción eliminará a ${modalDelete.nombre} de forma permanente. Si ya tiene remisiones, no se podrá eliminar: en ese caso cámbiele el estado a Inactivo.`}
@@ -832,4 +995,4 @@ export const ClientesView: React.FC<ClientesViewProps> = ({ dark = false }) => {
       )}
     </div>
   );
-};
+};
