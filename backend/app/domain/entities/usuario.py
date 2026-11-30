@@ -28,6 +28,9 @@ class Usuario:
     id_usuario: str | None = None
     estado_cuenta: str = "Activa"         # Sin acceso | Invitado | Activa
     fecha_invitacion: datetime | None = None
+    # Términos y condiciones + política de datos (script 22, CU_02.2.3)
+    version_terminos_aceptada: str | None = None   # la última versión que aceptó (None = nunca)
+    version_terminos_vigente: str | None = None    # la versión publicada hoy en tb_terminos
     permisos: list[str] = field(default_factory=list)
 
     @property
@@ -37,6 +40,11 @@ class Usuario:
     @property
     def activo(self) -> bool:
         return self.estado == "Activo"
+
+    @property
+    def debe_aceptar_terminos(self) -> bool:
+        """True si nunca aceptó los documentos o si se publicó una versión nueva (CA_02.2.3-04)."""
+        return bool(self.version_terminos_vigente) and self.version_terminos_aceptada != self.version_terminos_vigente
 
     @property
     def tiene_cuenta(self) -> bool:

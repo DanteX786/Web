@@ -113,7 +113,8 @@ class AuthService:
     # ================================================================ Registro de clientes (PBI-14/15/16)
     def registrar_cliente(self, tipo_documento: str, numero_documento: str, nombre: str, correo: str,
                           tipo_telefono: str, telefono: str, direccion: str | None,
-                          contrasena: str, confirmar: str, nombre_contacto: str | None = None) -> Sesion:
+                          contrasena: str, confirmar: str, nombre_contacto: str | None = None,
+                          acepta_terminos: bool = False, version_terminos: str | None = None) -> Sesion:
         numero_documento = normalizar_documento(tipo_documento, numero_documento)
         nombre_contacto = " ".join((nombre_contacto or "").split()) or None
         telefono = re.sub(r"[\s\-()+]", "", telefono or "")
@@ -133,6 +134,12 @@ class AuthService:
         self._validar_contrasena(contrasena)
         if contrasena != confirmar:
             raise ValidacionError("Las contraseñas no coinciden.")
+        # CA_02.2.3-02: sin aceptar los términos y la política de datos no se crea la cuenta
+        if not acepta_terminos:
+            raise ValidacionError("Debes aceptar los términos y condiciones y la política de tratamiento de datos.")
+        vigente = self.repo.version_terminos_vigente()
+        if vigente and (version_terminos or "").strip() != vigente:
+            raise ConflictError("Se publicó una versión nueva de los documentos. Recarga la página para leerla.")
 
         # ¿El taller ya lo había registrado (cliente sin cuenta)? No se crea otro: se le envía
         # la invitación al correo que el taller tiene guardado (así nadie se queda con una cuenta ajena).
@@ -156,6 +163,10 @@ class AuthService:
             contrasena_hash=self.hasher.hashear(contrasena),
             nombre_contacto=nombre_contacto if tipo_documento == "NIT" else None,
         ))
+        # Prueba de la aceptación (usuario, fecha y hora, versión) — CA_02.2.3-03
+        if vigente and usuario.id_usuario:
+            self.repo.aceptar_terminos(usuario.id_usuario, vigente)
+            usuario = self.repo.buscar_por_id("Cliente", usuario.id)
         return Sesion(self._token_sesion(usuario), usuario)
 
     # ================================================================ Invitación de clientes (tabla usuarios)
@@ -369,6 +380,22 @@ class AuthService:
             nombre=" ".join(nombre.split()), correo=correo, tipo_telefono=tipo_telefono,
             telefono=telefono, direccion=direccion, nombre_contacto=nombre_contacto,
         ))
+
+    # ================================================================ Términos y condiciones (CU_02.2.3)
+    def aceptar_terminos(self, usuario: Usuario, acepta: bool, version: str) -> Usuario:
+        """El usuario marca «He leído y acepto» los términos y la política de datos (Ley 1581 de 2012).
+        Se guarda la versión que se le mostró; si mientras tanto se publicó otra, debe leer la nueva."""
+        if not acepta:
+            raise ValidacionError("Debes marcar «He leído y acepto» para continuar.")
+        vigente = usuario.version_terminos_vigente
+        if not vigente:
+            raise ConflictError("Todavía no hay términos y condiciones publicados.")
+        if (version or "").strip() != vigente:
+            raise ConflictError("Se publicó una versión nueva de los documentos. Recarga la página para leerla.")
+        if usuario.id_usuario is None:
+            raise ConflictError("Tu cuenta no está en la tabla de usuarios. Avísale al administrador.")
+        self.repo.aceptar_terminos(usuario.id_usuario, vigente)
+        return self.repo.buscar_por_id(usuario.tipo, usuario.id)
 
     def cerrar_todas_las_sesiones(self, usuario: Usuario) -> None:
         self.repo.incrementar_version_token(usuario.tipo, usuario.id)

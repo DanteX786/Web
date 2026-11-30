@@ -19,6 +19,8 @@ import {
   validarCorreo, validarDireccion, validarDocumento, validarNombre, validarTelefono,
 } from '../utils/validaciones';
 import { mensajeError } from '../../../shared/utils/api';
+import { DocumentoLegalModal } from './DocumentoLegalModal';
+import { POLITICA_DATOS, TERMINOS_Y_CONDICIONES, VERSION_DOCUMENTOS, type DocumentoLegal } from '../utils/documentosLegales';
 
 const GOLD = "#C9A227";
 const GOLD_LIGHT = "#E6B84A";
@@ -86,6 +88,10 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess, mensajeInici
   const [showRegConfirm, setShowRegConfirm] = useState(false);
   const [erroresReg, setErroresReg] = useState<Partial<Record<CampoRegistro, string | null>>>({});
   const [registerSuccess, setRegisterSuccess] = useState(false);
+  // Términos y condiciones + política de datos: el cliente los acepta al registrarse (CA_02.2.3-02)
+  const [regAcepta, setRegAcepta] = useState(false);
+  const [errorAcepta, setErrorAcepta] = useState('');
+  const [leyendoDoc, setLeyendoDoc] = useState<DocumentoLegal | null>(null);
 
   // ---------- Recuperación ----------
   const [paso, setPaso] = useState<PasoRecuperar>('correo');
@@ -129,6 +135,10 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess, mensajeInici
   // ==========================================
   // COMPONENTES DE FORMULARIO
   // ==========================================
+  const enlaceDocStyle: React.CSSProperties = {
+    background: 'none', border: 'none', padding: 0, color: GOLD, fontWeight: 700, cursor: 'pointer',
+    textDecoration: 'underline', fontSize: 'inherit', fontFamily: FONT,
+  };
   const labelStyle: React.CSSProperties = { fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: subtle, display: 'block', marginBottom: 4 };
   const inputStyle = (error?: string | null, conIcono = true, derecha = false): React.CSSProperties => ({
     width: '100%', padding: `9px ${derecha ? 36 : 10}px 9px ${conIcono ? 32 : 10}px`, borderRadius: 8,
@@ -270,6 +280,11 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess, mensajeInici
     const errs = Object.fromEntries(campos.map((c) => [c, validarCampoReg(c)])) as Partial<Record<CampoRegistro, string | null>>;
     setErroresReg(errs);
     if (Object.values(errs).some(Boolean)) { toast.error('Revisa los campos marcados en rojo.'); return; }
+    if (!regAcepta) {
+      setErrorAcepta('Debes aceptar los términos y condiciones y la política de tratamiento de datos para crear tu cuenta.');
+      toast.error('Debes aceptar los términos y condiciones para crear tu cuenta.');
+      return;
+    }
 
     setCargando(true);
     try {
@@ -285,6 +300,8 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess, mensajeInici
         direccion: regAddress.trim() || null,
         contrasena: regPass,
         confirmar_contrasena: regConfirmPass,
+        acepta_terminos: regAcepta,
+        version_terminos: VERSION_DOCUMENTOS,
       });
       const correoNuevo = regEmail.trim().toLowerCase();
       setRegisterSuccess(true);
@@ -293,6 +310,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess, mensajeInici
         setRegisterSuccess(false);
         setRegDoc(''); setRegName(''); setRegContacto(''); setRegEmail(''); setRegPhone('');
         setRegAddress(''); setRegPass(''); setRegConfirmPass(''); setErroresReg({});
+        setRegAcepta(false); setErrorAcepta('');
         setEmail(correoNuevo);
         setPassword('');
         setView('login');
@@ -674,8 +692,23 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess, mensajeInici
                   </div>
                   <div style={{ gridColumn: 'span 2' }}><Reglas valor={regPass} /></div>
 
+                  {/* CU_02.2.3: casilla desmarcada por defecto, con enlaces para leer cada documento */}
+                  <div style={{ gridColumn: 'span 2', marginTop: 4 }}>
+                    <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 12.5, lineHeight: 1.5, color: fg, cursor: 'pointer' }}>
+                      <input type="checkbox" checked={regAcepta} onChange={(e) => { setRegAcepta(e.target.checked); setErrorAcepta(''); }}
+                        style={{ marginTop: 3, width: 15, height: 15, accentColor: GOLD, flexShrink: 0 }} />
+                      <span>
+                        He leído y acepto los{' '}
+                        <button type="button" onClick={() => setLeyendoDoc(TERMINOS_Y_CONDICIONES)} style={enlaceDocStyle}>términos y condiciones</button>
+                        {' '}y la{' '}
+                        <button type="button" onClick={() => setLeyendoDoc(POLITICA_DATOS)} style={enlaceDocStyle}>política de tratamiento de datos personales</button>.
+                      </span>
+                    </label>
+                    {errorAcepta && <ErrorTxt msg={errorAcepta} />}
+                  </div>
+
                   <div style={{ gridColumn: 'span 2', marginTop: 6 }}>
-                    <BotonPrincipal><UserPlus size={15} /> Crear cuenta</BotonPrincipal>
+                    <BotonPrincipal deshabilitado={!regAcepta}><UserPlus size={15} /> Crear cuenta</BotonPrincipal>
                   </div>
                 </form>
               )}
@@ -816,6 +849,9 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess, mensajeInici
         </div>
       </div>
       </main>
+
+      {/* Leer los términos o la política de datos desde el registro */}
+      {leyendoDoc && <DocumentoLegalModal doc={leyendoDoc} dark={isDark} onClose={() => setLeyendoDoc(null)} />}
     </div>
   );
 };

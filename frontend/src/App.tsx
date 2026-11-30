@@ -3,6 +3,7 @@ import { Toaster } from 'sonner';
 import MainLayout from './shared/components/MainLayout';
 import { AuthView } from './features/auth/components/AuthView';
 import { ActivarCuentaView } from './features/auth/components/ActivarCuentaView';
+import { TerminosView } from './features/auth/components/TerminosView';
 import LandingPage from './shared/components/LandingPage';
 import LicenciasView from './shared/components/LicenciasView';
 import { EVENTO_SESION_CERRADA } from './shared/utils/api';
@@ -132,6 +133,23 @@ export default function App() {
             setMensajeLogin('');
             setCurrentView(vistaInicial(u));
           }}
+        />
+      </>
+    );
+  }
+
+  // 2.1 TÉRMINOS Y CONDICIONES (CU_02.2.3): si nunca los aceptó o hay una versión nueva,
+  //     no entra al sistema hasta aceptarlos. Sirve para el login, el registro, la activación
+  //     de la cuenta y también si se publica una versión nueva con la sesión abierta.
+  if (usuario && usuario.debe_aceptar_terminos) {
+    return (
+      <>
+        <Toaster position="top-right" richColors />
+        <TerminosView
+          usuario={usuario}
+          dark={dark}
+          onAceptado={(u) => { setUsuario(u); setCurrentView(vistaInicial(u)); }}
+          onSalir={() => cerrarSesionLocal()}
         />
       </>
     );
