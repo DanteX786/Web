@@ -109,6 +109,7 @@ class TokenRestablecerRespuesta(BaseModel):
 
 class InvitacionRespuesta(BaseModel):
     """Lo que muestra la pantalla "Activar cuenta" (sin datos sensibles)."""
+    tipo: str                      # Empleado | Cliente
     nombre: str
     correo: str
     documento: str | None

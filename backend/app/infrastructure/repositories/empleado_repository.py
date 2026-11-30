@@ -11,7 +11,8 @@ COL_CONTRASENA = 'contrasena'
 # Nunca se selecciona la contraseña. El rol se trae con un JOIN para mostrar su descripción.
 SELECT_EMPLEADOS = """
     SELECT e.id_empleados AS id, e.nombre, e.identificacion, e.correo, e.telefono,
-           e.direccion, e.id_rol, r.descripcion_rol AS rol, e.estado, e.debe_cambiar_contrasena
+           e.direccion, e.id_rol, r.descripcion_rol AS rol, e.estado,
+           (e.contrasena IS NULL) AS debe_cambiar_contrasena   -- True = aún no activa su cuenta
       FROM empleados e
       LEFT JOIN roles r ON r.id_rol = e.id_rol
 """

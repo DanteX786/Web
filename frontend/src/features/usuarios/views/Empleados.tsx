@@ -68,8 +68,8 @@ const CAMPOS: Campo[] = ['nombre', 'identificacion', 'correo', 'telefono', 'dire
 /**
  * Empleados del taller.
  * El administrador registra los datos del empleado; la CONTRASEÑA NO se escribe aquí:
- * el sistema genera una contraseña temporal y la envía al correo del empleado, que debe
- * crear la suya la primera vez que entra. "Reenviar acceso" le manda otra temporal.
+ * el sistema le envía al correo un enlace para ACTIVAR su cuenta, donde crea su propia
+ * contraseña (igual que el cliente). "Reenviar acceso" le manda otro enlace.
  */
 export default function EmpleadosModulo({ dark = false }: EmpleadosModuloProps) {
   const t = tema(dark);
@@ -163,7 +163,7 @@ export default function EmpleadosModulo({ dark = false }: EmpleadosModuloProps) 
         toast.success('Empleado actualizado.');
       } else {
         const nuevo = await empleadoService.crear(datos);
-        toast.success(`Empleado ${nuevo.id} registrado. Le enviamos la contraseña temporal a ${nuevo.correo}.`, { duration: 7000 });
+        toast.success(`Empleado ${nuevo.id} registrado. Le enviamos a ${nuevo.correo} el enlace para activar su cuenta.`, { duration: 7000 });
       }
       setModal(null);
       await cargar(true);
@@ -216,7 +216,7 @@ export default function EmpleadosModulo({ dark = false }: EmpleadosModuloProps) 
       { titulo: 'Teléfono', valor: e => e.telefono },
       { titulo: 'Dirección', valor: e => e.direccion, ancho: 36 },
       { titulo: 'Estado', valor: e => e.estado },
-      { titulo: 'Contraseña', valor: e => e.debe_cambiar_contrasena ? 'Pendiente de crear' : 'Creada' },
+      { titulo: 'Cuenta', valor: e => e.debe_cambiar_contrasena ? 'Pendiente de activar' : 'Activa' },
     ],
   });
   const celda: React.CSSProperties = { padding: '12px 14px' };
@@ -233,7 +233,7 @@ export default function EmpleadosModulo({ dark = false }: EmpleadosModuloProps) 
     <div style={{ backgroundColor: t.bg, color: t.fg, minHeight: '100vh', padding: 24, fontFamily: FONT }}>
       <ModuleHeader
         title="Empleados"
-        subtitle="Registra al personal del taller. La contraseña le llega a cada empleado a su correo."
+        subtitle="Registra al personal del taller. A cada empleado le llega al correo el enlace para activar su cuenta."
         search={busqueda}
         onSearch={setBusqueda}
         onAdd={abrirNuevo}
@@ -267,7 +267,7 @@ export default function EmpleadosModulo({ dark = false }: EmpleadosModuloProps) 
             <td style={celda}>
               {e.debe_cambiar_contrasena
                 ? <Pill texto="Pendiente" color={WARNING} bg={WARNING_BG} />
-                : <Pill texto="Contraseña creada" color={SUCCESS} bg={SUCCESS_BG} />}
+                : <Pill texto="Cuenta activa" color={SUCCESS} bg={SUCCESS_BG} />}
             </td>
             <td style={celda}>
               {e.estado === 'Activo'
@@ -279,7 +279,7 @@ export default function EmpleadosModulo({ dark = false }: EmpleadosModuloProps) 
                 <ActionCircleBtn variant="blue" onClick={() => setDetalle(e)} title="Ver detalle"><Eye size={14} /></ActionCircleBtn>
                 <ActionCircleBtn variant="gold" onClick={() => abrirEditar(e)} title="Editar"><Pencil size={14} /></ActionCircleBtn>
                 <ActionCircleBtn variant="gold" disabled={e.estado !== 'Activo'} onClick={() => setConfirmAcceso(e)}
-                  title={e.estado !== 'Activo' ? 'Actívalo para enviarle el acceso' : 'Reenviar acceso (nueva contraseña temporal al correo)'}>
+                  title={e.estado !== 'Activo' ? 'Actívalo para enviarle el acceso' : 'Reenviar acceso (nuevo enlace para activar la cuenta)'}>
                   <KeyRound size={14} />
                 </ActionCircleBtn>
                 <ActionCircleBtn variant={e.estado === 'Activo' ? 'danger' : 'success'} disabled={esYo(e)} onClick={() => setConfirmEstado(e)}
@@ -333,10 +333,10 @@ export default function EmpleadosModulo({ dark = false }: EmpleadosModuloProps) 
           <div style={{ display: 'flex', gap: 10, background: `${INFO}12`, border: `1px solid ${INFO}40`, borderRadius: 10, padding: '12px 14px', fontSize: 12, lineHeight: 1.6 }}>
             <Mail size={18} color={INFO} style={{ flexShrink: 0, marginTop: 2 }} />
             {modal.empleado ? (
-              <span>La contraseña no se edita aquí. Si el empleado la olvidó o cambiaste su correo, usa <b>Reenviar acceso</b> (<KeyRound size={11} style={{ verticalAlign: 'middle' }} />): le llega una contraseña temporal nueva.</span>
+              <span>La contraseña no se edita aquí. Si el empleado la olvidó o cambiaste su correo, usa <b>Reenviar acceso</b> (<KeyRound size={11} style={{ verticalAlign: 'middle' }} />): le llega un enlace nuevo para activar su cuenta y crear otra contraseña.</span>
             ) : (
-              <span>No escribas contraseña: al registrar, el sistema genera una <b>contraseña temporal</b> y la envía al correo del empleado.
-                La primera vez que entre tendrá que <b>crear su propia contraseña</b>. Revisa bien el correo antes de guardar.</span>
+              <span>No escribas contraseña: al registrar, el sistema le envía al correo del empleado un <b>enlace para activar su cuenta</b>,
+                donde <b>crea su propia contraseña</b>. Revisa bien el correo antes de guardar.</span>
             )}
           </div>
         </Modal>
@@ -354,7 +354,7 @@ export default function EmpleadosModulo({ dark = false }: EmpleadosModuloProps) 
               ['Dirección', detalle.direccion ?? '—'],
               ['Rol', detalle.rol ?? '—'],
               ['Estado', detalle.estado],
-              ['Acceso', detalle.debe_cambiar_contrasena ? 'Pendiente: todavía no ha creado su contraseña' : 'Ya creó su contraseña'],
+              ['Acceso', detalle.debe_cambiar_contrasena ? 'Pendiente: todavía no ha activado su cuenta' : 'Ya activó su cuenta'],
             ] as [string, string][]).map(([label, valor]) => (
               <div key={label} style={{ background: t.surface, borderRadius: 8, padding: '10px 14px', minWidth: 0 }}>
                 <div style={{ fontSize: 10, letterSpacing: '0.05em', color: t.subtle, marginBottom: 4, textTransform: 'uppercase' }}>{label}</div>
@@ -369,14 +369,14 @@ export default function EmpleadosModulo({ dark = false }: EmpleadosModuloProps) 
       {confirmAcceso && (
         <ConfirmDialog
           titulo={`¿Reenviar acceso a ${confirmAcceso.nombre}?`}
-          mensaje={`Se genera una contraseña temporal nueva y se envía a ${confirmAcceso.correo}. La anterior deja de servir, se cierran sus sesiones abiertas y al entrar deberá crear su propia contraseña.`}
+          mensaje={`Le llegará a ${confirmAcceso.correo} un enlace para activar su cuenta y crear su contraseña (vence en 72 horas). El enlace anterior deja de servir; si ya tenía contraseña, se le quita y se cierran sus sesiones abiertas.`}
           confirmarLabel="Sí, enviar"
           variante="success"
           icono={<ShieldCheck size={28} color={SUCCESS} />}
           procesando={procesando}
           onCancel={() => setConfirmAcceso(null)}
           onConfirm={() => ejecutar(() => empleadoService.reenviarAcceso(confirmAcceso.id),
-            `Listo: le enviamos una contraseña temporal nueva a ${confirmAcceso.correo}.`, () => setConfirmAcceso(null))}
+            `Listo: le enviamos a ${confirmAcceso.correo} el enlace para activar su cuenta.`, () => setConfirmAcceso(null))}
           dark={dark}
         />
       )}

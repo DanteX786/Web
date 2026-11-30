@@ -12,12 +12,12 @@ export interface Empleado {
   id_rol: string | null;
   rol: string | null; // descripción del rol
   estado: EstadoEmpleado;
-  /** Todavía no ha creado su contraseña (tiene la temporal que le llegó al correo). */
+  /** Todavía no ha activado su cuenta (no ha creado su contraseña con el enlace del correo). */
   debe_cambiar_contrasena?: boolean;
 }
 
 /** Datos que se envían al crear o editar (el id lo genera la base de datos).
- *  La contraseña NO se envía: el sistema genera una temporal y la manda al correo del empleado. */
+ *  La contraseña NO se envía: el empleado la crea al activar su cuenta con el enlace del correo. */
 export type EmpleadoDatos = Partial<Omit<Empleado, "id" | "rol" | "debe_cambiar_contrasena">>;
 
 export const empleadoService = {
@@ -27,7 +27,7 @@ export const empleadoService = {
   obtener: (id: string) =>
     api.get<Empleado>(`/empleados/${id}`).then((r) => r.data),
 
-  /** Registra al empleado y le envía una contraseña temporal a su correo. */
+  /** Registra al empleado y le envía a su correo el enlace para activar su cuenta. */
   crear: (datos: EmpleadoDatos) =>
     api.post<Empleado>("/empleados", datos).then((r) => r.data),
 
@@ -37,7 +37,7 @@ export const empleadoService = {
   cambiarEstado: (id: string, estado: EstadoEmpleado) =>
     api.patch<Empleado>(`/empleados/${id}/estado`, { estado }).then((r) => r.data),
 
-  /** Genera otra contraseña temporal y la envía al correo del empleado. */
+  /** Envía otro enlace para activar la cuenta (anula el anterior). */
   reenviarAcceso: (id: string) =>
     api.post<Empleado>(`/empleados/${id}/reenviar-acceso`).then((r) => r.data),
 };
