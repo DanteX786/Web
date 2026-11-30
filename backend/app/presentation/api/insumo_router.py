@@ -5,6 +5,7 @@ from app.presentation.dependencies.compras_dependencies import get_insumo_servic
 from app.presentation.schemas.insumo_schema import (
     InsumoActualizar,
     InsumoCrear,
+    InsumoEstado,
     InsumoRespuesta,
     TipoInsumoRespuesta,
 )
@@ -37,10 +38,17 @@ def crear(datos: InsumoCrear, service: InsumoService = Depends(get_insumo_servic
 
 
 @router.put("/{id_insumo}", response_model=InsumoRespuesta,
-            summary="Editar insumo (nombre, descripción y tipo; el stock no se edita aquí)")
+            summary="Editar insumo (datos, unidad, mínimo y máximo; el stock no se edita aquí)")
 def actualizar(id_insumo: str, datos: InsumoActualizar,
                service: InsumoService = Depends(get_insumo_service)):
     return service.actualizar(id_insumo, datos.model_dump(exclude_unset=True))
+
+
+@router.patch("/{id_insumo}/estado", response_model=InsumoRespuesta,
+              summary="Cambiar estado (Activo / Inactivo)")
+def cambiar_estado(id_insumo: str, datos: InsumoEstado,
+                   service: InsumoService = Depends(get_insumo_service)):
+    return service.cambiar_estado(id_insumo, datos.estado)
 
 
 @router.delete("/{id_insumo}", status_code=status.HTTP_204_NO_CONTENT,

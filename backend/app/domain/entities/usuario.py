@@ -32,6 +32,12 @@ class Usuario:
     version_terminos_aceptada: str | None = None   # la última versión que aceptó (None = nunca)
     version_terminos_vigente: str | None = None    # la versión publicada hoy en tb_terminos
     permisos: list[str] = field(default_factory=list)
+    # Privilegios por permiso: {"Gestionar clientes": ["Ver", "Crear"], ...}
+    privilegios: dict[str, list[str]] = field(default_factory=dict)
+
+    def puede(self, permiso: str, privilegio: str) -> bool:
+        """¿Tiene este privilegio (Ver, Crear, Editar, Eliminar) en este permiso?"""
+        return privilegio in self.privilegios.get(permiso, [])
 
     @property
     def es_administrador(self) -> bool:

@@ -1,4 +1,4 @@
-from app.domain.entities.rol import Permiso, Rol
+from app.domain.entities.rol import Permiso, Privilegio, Rol
 from app.domain.exceptions.errors import ConflictError, NotFoundError
 from app.domain.interfaces.rol_repository import IRolRepository
 
@@ -12,6 +12,8 @@ class RolService:
     Reglas de negocio:
     - La descripción del rol no se puede repetir.
     - Todo rol debe tener al menos un permiso, y los permisos deben existir.
+    - Cada permiso del rol debe tener al menos un privilegio (Ver, Crear, Editar, Eliminar);
+      si no se envían privilegios para un permiso, se le asignan todos.
     - El rol de administrador no se puede eliminar ni inactivar.
     - No se elimina un rol que tiene empleados asignados; en ese caso se debe inactivar.
     """
@@ -23,17 +25,36 @@ class RolService:
     def _es_admin(rol: Rol) -> bool:
         return rol.descripcion.strip().lower() in ROLES_ADMIN
 
-    def _validar_permisos(self, ids_permisos: list[str]) -> None:
-        if not ids_permisos:
+    def _armar_asignaciones(self, permisos: list[dict]) -> dict[str, list[str]]:
+        """Valida los permisos enviados y los convierte en {id_permiso: [id_privilegio, ...]}."""
+        if not permisos:
             raise ConflictError("El rol debe tener al menos un permiso.")
+        ids_permisos = [p["id"] for p in permisos]
         if not self.repo.permisos_existen(ids_permisos):
             raise NotFoundError("Uno o más permisos enviados no existen.")
+        todos = [pr.id for pr in self.repo.listar_privilegios()]
+        asignaciones: dict[str, list[str]] = {}
+        for p in permisos:
+            privilegios = p.get("privilegios")
+            if privilegios is None:  # formato anterior: el permiso queda con todos los privilegios
+                privilegios = todos
+            privilegios = list(dict.fromkeys(privilegios))  # quita repetidos sin cambiar el orden
+            if not privilegios:
+                raise ConflictError("Cada permiso debe tener al menos un privilegio.")
+            if any(pr not in todos for pr in privilegios):
+                raise NotFoundError("Uno o más privilegios enviados no existen.")
+            asignaciones.setdefault(p["id"], [])
+            asignaciones[p["id"]] += [pr for pr in privilegios if pr not in asignaciones[p["id"]]]
+        return asignaciones
 
     def listar(self, estado: str | None = None) -> list[Rol]:
         return self.repo.listar(estado)
 
     def listar_permisos(self) -> list[Permiso]:
         return self.repo.listar_permisos()
+
+    def listar_privilegios(self) -> list[Privilegio]:
+        return self.repo.listar_privilegios()
 
     def obtener(self, id_rol: str) -> Rol:
         rol = self.repo.obtener(id_rol)
@@ -44,10 +65,10 @@ class RolService:
     def crear(self, datos: dict) -> Rol:
         if self.repo.existe_descripcion(datos["descripcion"]):
             raise ConflictError(f"Ya existe un rol llamado {datos['descripcion']}.")
-        self._validar_permisos(datos["permisos"])
+        asignaciones = self._armar_asignaciones(datos["permisos"])
         return self.repo.crear(
             {"descripcion_rol": datos["descripcion"], "estado": datos["estado"]},
-            datos["permisos"],
+            asignaciones,
         )
 
     def actualizar(self, id_rol: str, datos: dict) -> Rol:
@@ -64,9 +85,8 @@ class RolService:
                 raise ConflictError("El rol de administrador no se puede inactivar.")
             cambios["estado"] = datos["estado"]
         permisos = datos.get("permisos")
-        if permisos is not None:
-            self._validar_permisos(permisos)
-        return self.repo.actualizar(id_rol, cambios, permisos)
+        asignaciones = self._armar_asignaciones(permisos) if permisos is not None else None
+        return self.repo.actualizar(id_rol, cambios, asignaciones)
 
     def cambiar_estado(self, id_rol: str, estado: str) -> Rol:
         return self.actualizar(id_rol, {"estado": estado})

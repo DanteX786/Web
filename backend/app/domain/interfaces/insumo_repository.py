@@ -17,6 +17,9 @@ class IInsumoRepository(ABC):
     def existe_tipo(self, id_tipo: str) -> bool: ...
 
     @abstractmethod
+    def tipo_activo(self, id_tipo: str) -> bool: ...
+
+    @abstractmethod
     def existe_nombre(self, nombre: str, excluir_id: str | None = None) -> bool: ...
 
     @abstractmethod

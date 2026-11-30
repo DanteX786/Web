@@ -4,6 +4,8 @@ from sqlalchemy.orm import Session
 
 from core.config import settings
 from app.application.auth_service import AuthService, ConfigAuth
+from app.domain.entities.rol import (PRIVILEGIO_CREAR, PRIVILEGIO_EDITAR, PRIVILEGIO_ELIMINAR,
+                                     PRIVILEGIO_VER)
 from app.domain.entities.usuario import Usuario
 from app.domain.exceptions.errors import ForbiddenError, TokenInvalidoError
 from app.infrastructure.database.database import get_db
@@ -100,11 +102,18 @@ def solo_empleados(usuario: Usuario = Depends(get_usuario_actual)) -> Usuario:
     return usuario
 
 
-def requiere_permiso(*permisos: str):
-    """Exige al menos uno de los permisos (tabla permisos / rol_x_permiso).
-    El Administrador pasa siempre. Uso: Depends(requiere_permiso("Gestionar roles y permisos"))"""
+def requiere_permiso(*permisos: str, privilegio: str | None = None):
+    """Exige al menos uno de los permisos (tabla permisos / rol_x_permiso) y, si se indica,
+    el privilegio dentro de ese permiso (Ver, Crear, Editar, Eliminar).
+    El Administrador pasa siempre.
+    Uso: Depends(requiere_permiso("Gestionar roles y permisos", privilegio="Editar"))"""
     def _dependencia(usuario: Usuario = Depends(get_usuario_actual)) -> Usuario:
-        if usuario.rol == "Administrador" or any(p in usuario.permisos for p in permisos):
+        if usuario.rol == "Administrador":
+            return usuario
+        if privilegio is None:
+            if any(p in usuario.permisos for p in permisos):
+                return usuario
+        elif any(usuario.puede(p, privilegio) for p in permisos):
             return usuario
         raise ForbiddenError("No tienes permiso para esta sección.")
     return _dependencia
@@ -112,14 +121,45 @@ def requiere_permiso(*permisos: str):
 
 METODOS_LECTURA = {"GET", "HEAD", "OPTIONS"}
 
+# Privilegio que exige cada método HTTP (tabla privilegios)
+PRIVILEGIO_POR_METODO = {
+    "GET": PRIVILEGIO_VER, "HEAD": PRIVILEGIO_VER, "OPTIONS": PRIVILEGIO_VER,
+    "POST": PRIVILEGIO_CREAR,
+    "PUT": PRIVILEGIO_EDITAR, "PATCH": PRIVILEGIO_EDITAR,
+    "DELETE": PRIVILEGIO_ELIMINAR,
+}
+
+# POST que no crean un registro nuevo sino que cambian uno existente: exigen Editar.
+# Se reconocen por el último tramo de la ruta (ej. /api/empleados/EMP00001/reenviar-acceso).
+POST_QUE_EDITAN = {"reenviar-acceso", "invitacion", "ficha-tecnica", "remision-firmada", "comprobante"}
+
+
+def privilegio_de(request: Request) -> str:
+    """Privilegio que exige la petición según su método (y las excepciones de POST)."""
+    metodo = request.method.upper()
+    if metodo == "POST" and request.url.path.rstrip("/").rsplit("/", 1)[-1] in POST_QUE_EDITAN:
+        return PRIVILEGIO_EDITAR
+    return PRIVILEGIO_POR_METODO.get(metodo, PRIVILEGIO_EDITAR)
+
+
+# Texto del mensaje de error según el privilegio que faltó
+_ACCION = {
+    PRIVILEGIO_VER: "consultar", PRIVILEGIO_CREAR: "crear",
+    PRIVILEGIO_EDITAR: "editar", PRIVILEGIO_ELIMINAR: "eliminar",
+}
+
 
 def permisos_de_ruta(lectura: tuple[str, ...], escritura: tuple[str, ...],
                      por_metodo: dict[str, tuple[str, ...]] | None = None,
                      solo_personal: bool = True):
-    """Nivel 3 de seguridad: cada grupo de endpoints exige su permiso (tabla rol_x_permiso).
+    """Nivel 3 de seguridad: cada grupo de endpoints exige su permiso (tabla rol_x_permiso)
+    y el privilegio que corresponde al método (tabla rol_x_permiso_x_privilegio):
+    GET → Ver, POST → Crear, PUT/PATCH → Editar, DELETE → Eliminar
+    (los POST de POST_QUE_EDITAN, como subir archivos o reenviar accesos, exigen Editar).
 
-    - lectura:    permisos que dejan CONSULTAR (GET). Basta con tener uno.
+    - lectura:    permisos que dejan CONSULTAR (GET). Basta con tener Ver en uno.
     - escritura:  permisos que dejan CREAR / EDITAR / ELIMINAR (POST, PUT, PATCH, DELETE).
+                  Basta con tener el privilegio del método en uno de ellos.
     - por_metodo: excepciones por método, ej. {"PATCH": (...)} para aprobar/rechazar.
     - solo_personal: si es True, un cliente nunca entra aunque por error tenga el permiso.
     El Administrador pasa siempre.
@@ -134,10 +174,10 @@ def permisos_de_ruta(lectura: tuple[str, ...], escritura: tuple[str, ...],
             requeridos = por_metodo[metodo]
         else:
             requeridos = lectura if metodo in METODOS_LECTURA else escritura
-        if any(p in usuario.permisos for p in requeridos):
+        privilegio = privilegio_de(request)
+        if any(usuario.puede(p, privilegio) for p in requeridos):
             return usuario
-        accion = "consultar" if metodo in METODOS_LECTURA else "modificar"
-        raise ForbiddenError(f"No tienes permiso para {accion} esta información.")
+        raise ForbiddenError(f"No tienes permiso para {_ACCION[privilegio]} esta información.")
     return _dependencia
 
 

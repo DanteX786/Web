@@ -5,7 +5,18 @@ export type EstadoRol = "Activo" | "Inactivo";
 export interface Permiso {
   id: string;
   descripcion: string;
+  /** IDs de los privilegios que tiene el rol en este permiso (vacío en el catálogo de permisos). */
+  privilegios?: string[];
 }
+
+/** Ver, Crear, Editar, Eliminar (tabla privilegios). */
+export interface Privilegio {
+  id: string;
+  descripcion: string;
+}
+
+/** Privilegios de un rol por permiso: { id_permiso: [id_privilegio, ...] } */
+export type AsignacionPrivilegios = Record<string, string[]>;
 
 export interface Rol {
   id: string;
@@ -15,11 +26,11 @@ export interface Rol {
 }
 
 /** Datos que se envían al crear o editar (el id lo genera la base de datos).
- *  "permisos" son los IDs de los permisos. */
+ *  "permisos": cada permiso con los IDs de sus privilegios. */
 export interface RolDatos {
   descripcion?: string;
   estado?: EstadoRol;
-  permisos?: string[];
+  permisos?: { id: string; privilegios: string[] }[];
 }
 
 export const rolService = {
@@ -28,6 +39,9 @@ export const rolService = {
 
   listarPermisos: () =>
     api.get<Permiso[]>("/roles/permisos").then((r) => r.data),
+
+  listarPrivilegios: () =>
+    api.get<Privilegio[]>("/roles/privilegios").then((r) => r.data),
 
   obtener: (id: string) =>
     api.get<Rol>(`/roles/${id}`).then((r) => r.data),

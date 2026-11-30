@@ -40,15 +40,35 @@ class AuthRepository(IAuthRepository):
 
     # ------------------------------------------------------------------ Usuarios
     def _con_permisos(self, fila) -> Usuario:
-        permisos = []
+        """Carga los permisos del rol y sus privilegios. Un permiso sin filas en
+        rol_x_permiso_x_privilegio (asignado antes de que existieran los privilegios)
+        queda con todos, para que funcione igual que antes."""
+        privilegios: dict[str, list[str]] = {}
         if fila["id_rol"]:
-            permisos = self.db.execute(
-                text("""SELECT p.descripcion FROM rol_x_permiso rp
+            filas = self.db.execute(
+                text("""SELECT p.descripcion AS permiso, pr.descripcion AS privilegio
+                          FROM rol_x_permiso rp
                           JOIN permisos p ON p.id_permiso = rp.id_permiso
-                         WHERE rp.id_rol = :rol ORDER BY p.descripcion"""),
+                          LEFT JOIN rol_x_permiso_x_privilegio x
+                                 ON x.id_rol = rp.id_rol AND x.id_permiso = rp.id_permiso
+                          LEFT JOIN privilegios pr ON pr.id_privilegio = x.id_privilegio
+                         WHERE rp.id_rol = :rol
+                         ORDER BY p.descripcion, pr.id_privilegio"""),
                 {"rol": fila["id_rol"]},
-            ).scalars().all()
-        return Usuario(**fila, permisos=list(permisos))
+            ).mappings().all()
+            todos = None
+            for f in filas:
+                lista = privilegios.setdefault(f["permiso"], [])
+                if f["privilegio"]:
+                    lista.append(f["privilegio"])
+            for permiso, lista in privilegios.items():
+                if not lista:
+                    if todos is None:
+                        todos = list(self.db.execute(
+                            text("SELECT descripcion FROM privilegios ORDER BY id_privilegio")
+                        ).scalars())
+                    privilegios[permiso] = list(todos)
+        return Usuario(**fila, permisos=list(privilegios), privilegios=privilegios)
 
     def buscar_por_correo(self, correo: str) -> Usuario | None:
         fila = self.db.execute(
