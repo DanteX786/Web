@@ -51,8 +51,9 @@ export interface Usuario {
 
 export type EstadoCuenta = "Sin acceso" | "Invitado" | "Activa";
 
-/** Datos del cliente invitado que se muestran en "Activar cuenta". */
+/** Datos del empleado o cliente invitado que se muestran en "Activar cuenta". */
 export interface InvitacionInfo {
+  tipo: TipoUsuario;
   nombre: string;
   correo: string;
   documento: string | null;

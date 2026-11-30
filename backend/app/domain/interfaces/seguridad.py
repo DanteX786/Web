@@ -34,6 +34,10 @@ class IEmailService(ABC):
     def enviar_invitacion_cliente(self, correo: str, nombre: str, enlace: str, horas: int) -> None:
         """Invita a un cliente registrado por el taller a activar su cuenta (enlace de un solo uso)."""
 
+    @abstractmethod
+    def enviar_invitacion_empleado(self, correo: str, nombre: str, enlace: str, horas: int, es_nuevo: bool) -> None:
+        """Envía al empleado el enlace para activar su cuenta y crear su contraseña (un solo uso)."""
+
 
 class IVerificadorCorreo(ABC):
     @abstractmethod

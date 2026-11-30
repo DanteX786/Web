@@ -158,7 +158,7 @@ class AuthRepository(IAuthRepository):
         self.db.commit()
         return version
 
-    # ------------------------------------------------------------------ Invitación de clientes
+    # ------------------------------------------------------------------ Invitación (empleados y clientes)
     def marcar_invitado(self, id_usuario: str) -> datetime:
         """Cuenta "Invitado" con la fecha de la invitación (una invitación nueva anula la anterior)."""
         fecha = self.db.execute(
@@ -171,19 +171,38 @@ class AuthRepository(IAuthRepository):
         self.db.commit()
         return fecha
 
-    def activar_cliente(self, nit: str, contrasena_hash: str) -> None:
-        """Guarda la contraseña del cliente (la cuenta pasa sola a "Activa") y la aceptación de datos."""
+    def activar_cuenta(self, tipo: TipoUsuario, id_usuario: str, contrasena_hash: str) -> None:
+        """Guarda la contraseña que el usuario creó desde el enlace (la cuenta pasa sola a "Activa"
+        por el trigger de tb_usuarios) y la aceptación del tratamiento de datos."""
+        tabla, columna = _TABLAS[tipo]
+        extra = ", debe_cambiar_contrasena = FALSE" if tipo == "Empleado" else ""
         self.db.execute(
-            text("""UPDATE tb_clientes
-                        SET contrasena = :hash, version_token = version_token + 1
-                      WHERE nit = :nit AND contrasena IS NULL"""),
-            {"hash": contrasena_hash, "nit": nit},
+            text(f"""UPDATE {tabla}
+                        SET contrasena = :hash, version_token = version_token + 1{extra}
+                      WHERE {columna} = :id AND contrasena IS NULL"""),
+            {"hash": contrasena_hash, "id": id_usuario},
         )
+        columna_usuarios = "id_empleado" if tipo == "Empleado" else "nit_cliente"
         self.db.execute(
-            text("""UPDATE tb_usuarios
+            text(f"""UPDATE tb_usuarios
                         SET acepto_tratamiento_datos = TRUE, fecha_aceptacion_datos = now()
-                      WHERE nit_cliente = :nit"""),
-            {"nit": nit},
+                      WHERE {columna_usuarios} = :id"""),
+            {"id": id_usuario},
+        )
+        self.db.commit()
+
+    def activar_cliente(self, nit: str, contrasena_hash: str) -> None:
+        self.activar_cuenta("Cliente", nit, contrasena_hash)
+
+    def quitar_contrasena(self, tipo: TipoUsuario, id_usuario: str) -> None:
+        """Deja la cuenta sin contraseña (pendiente de activar) y cierra sus sesiones abiertas.
+        Se usa cuando el administrador le reenvía el acceso a un empleado."""
+        tabla, columna = _TABLAS[tipo]
+        self.db.execute(
+            text(f"""UPDATE {tabla}
+                        SET contrasena = NULL, version_token = version_token + 1
+                      WHERE {columna} = :id"""),
+            {"id": id_usuario},
         )
         self.db.commit()
 

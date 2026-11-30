@@ -80,8 +80,12 @@ class AuthService:
         if usuario is None:
             self.hasher.verificar(contrasena, _HASH_RELLENO)
             raise AuthError("Correo o contraseña incorrectos.")
-        if not usuario.tiene_cuenta:  # cliente registrado por el taller que aún no activa su cuenta
+        if not usuario.tiene_cuenta:  # empleado o cliente registrado por el taller que aún no activa su cuenta
             self.hasher.verificar(contrasena, _HASH_RELLENO)
+            if usuario.tipo == "Empleado":
+                raise ForbiddenError(
+                    "Tu cuenta aún no está activada. Usa el enlace que te enviamos al correo; "
+                    "si venció, pide al administrador que te lo reenvíe.")
             raise ForbiddenError(
                 "Tu cuenta aún no está activada. Usa el enlace que te enviamos al correo, "
                 "o «¿Olvidaste tu contraseña?» para crear una.")
@@ -169,23 +173,42 @@ class AuthService:
             usuario = self.repo.buscar_por_id("Cliente", usuario.id)
         return Sesion(self._token_sesion(usuario), usuario)
 
-    # ================================================================ Invitación de clientes (tabla usuarios)
-    def invitar_cliente(self, usuario: Usuario) -> None:
-        """Envía (o reenvía) el enlace para que un cliente registrado por el taller active su cuenta.
+    # ================================================================ Activación de cuenta (empleados y clientes)
+    def invitar(self, usuario: Usuario, es_nuevo: bool = True) -> None:
+        """Envía (o reenvía) el enlace para que el usuario active su cuenta creando su contraseña.
+        Sirve para empleados y para clientes registrados por el taller (CU_02.2.2).
         Cada invitación nueva deja sin efecto el enlace anterior."""
-        if usuario.tipo != "Cliente":
-            raise ValidacionError("Solo se invitan clientes. A los empleados se les reenvía el acceso desde Empleados.")
         if usuario.tiene_cuenta:
             raise ConflictError(f"{usuario.nombre} ya activó su cuenta.")
         if not usuario.activo:
-            raise ConflictError(f"El cliente {usuario.nombre} está inactivo.")
+            raise ConflictError(f"{usuario.nombre} está inactivo.")
+        if not usuario.correo:
+            raise ValidacionError(f"{usuario.nombre} no tiene correo registrado.")
         fecha = self.repo.marcar_invitado(usuario.id_usuario)
         token = self.tokens.crear(
-            {"sub": usuario.id, "tipo": "Cliente", "inv": int(fecha.timestamp()), "proposito": "activar"},
+            {"sub": usuario.id, "tipo": usuario.tipo, "inv": int(fecha.timestamp()), "proposito": "activar"},
             self.config.horas_invitacion * 60,
         )
         enlace = f"{self.config.frontend_url.rstrip('/')}/?activar={token}"
-        self.correo.enviar_invitacion_cliente(usuario.correo, usuario.nombre, enlace, self.config.horas_invitacion)
+        if usuario.tipo == "Empleado":
+            self.correo.enviar_invitacion_empleado(usuario.correo, usuario.nombre, enlace,
+                                                   self.config.horas_invitacion, es_nuevo)
+        else:
+            self.correo.enviar_invitacion_cliente(usuario.correo, usuario.nombre, enlace, self.config.horas_invitacion)
+
+    def invitar_cliente(self, usuario: Usuario) -> None:
+        self.invitar(usuario)
+
+    def invitar_empleado(self, id_empleado: str, es_nuevo: bool) -> None:
+        """Empleado nuevo: se le envía el enlace para activar su cuenta.
+        Reenviar acceso: si ya tenía contraseña, se le quita (se cierran sus sesiones) y se le envía otro enlace."""
+        usuario = self.repo.buscar_por_id("Empleado", id_empleado)
+        if usuario is None:
+            raise ValidacionError(f"No existe el empleado {id_empleado}.")
+        if usuario.tiene_cuenta:
+            self.repo.quitar_contrasena("Empleado", id_empleado)
+            usuario = self.repo.buscar_por_id("Empleado", id_empleado)
+        self.invitar(usuario, es_nuevo)
 
     def invitar_cliente_por_nit(self, nit: str) -> Usuario:
         usuario = self.repo.buscar_por_id("Cliente", nit)
@@ -206,7 +229,7 @@ class AuthService:
         datos = self.tokens.leer(token)
         if datos.get("proposito") != "activar":
             raise TokenInvalidoError("El enlace de activación no es válido.")
-        usuario = self.repo.buscar_por_id("Cliente", datos["sub"])
+        usuario = self.repo.buscar_por_id(datos.get("tipo", "Cliente"), datos["sub"])
         if usuario is None or not usuario.activo:
             raise ValidacionError("El enlace de activación no es válido. Comunícate con el taller.")
         if usuario.tiene_cuenta:
@@ -221,15 +244,21 @@ class AuthService:
         return self._usuario_de_invitacion(token)
 
     def activar_cuenta(self, token: str, contrasena: str, confirmar: str, acepta_datos: bool) -> Sesion:
-        """El cliente crea su contraseña desde el enlace del correo y entra de una vez."""
+        """El empleado o el cliente crea su contraseña desde el enlace del correo, acepta los términos
+        y la política de datos, y entra de una vez (CU_02.2.2 y CU_02.2.3)."""
         usuario = self._usuario_de_invitacion(token)
         if not acepta_datos:
-            raise ValidacionError("Debes aceptar la política de tratamiento de datos para activar tu cuenta.")
+            raise ValidacionError(
+                "Debes aceptar los términos y condiciones y la política de tratamiento de datos para activar tu cuenta.")
         self._validar_contrasena(contrasena)
         if contrasena != confirmar:
             raise ValidacionError("Las contraseñas no coinciden.")
-        self.repo.activar_cliente(usuario.id, self.hasher.hashear(contrasena))
-        activo = self.repo.buscar_por_id("Cliente", usuario.id)
+        self.repo.activar_cuenta(usuario.tipo, usuario.id, self.hasher.hashear(contrasena))
+        # Prueba de la aceptación de la versión vigente (así no se le vuelve a pedir al entrar)
+        vigente = self.repo.version_terminos_vigente()
+        if vigente and usuario.id_usuario:
+            self.repo.aceptar_terminos(usuario.id_usuario, vigente)
+        activo = self.repo.buscar_por_id(usuario.tipo, usuario.id)
         return Sesion(self._token_sesion(activo), activo)
 
     # ================================================================ Recuperación (PBI-18/19/20)

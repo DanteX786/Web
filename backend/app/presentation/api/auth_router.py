@@ -62,14 +62,14 @@ def registro(datos: RegistroClienteEntrada, service: AuthService = Depends(get_a
 
 # ------------------------------------------------------------------ Activación (clientes registrados por el taller)
 @router.get("/invitacion", response_model=InvitacionRespuesta,
-            summary="Datos del cliente invitado, a partir del enlace del correo (público)")
+            summary="Datos del empleado o cliente invitado, a partir del enlace del correo (público)")
 def invitacion(token: str = Query(..., description="El token que llega en el enlace ?activar=..."),
                service: AuthService = Depends(get_auth_service)):
     return service.info_invitacion(token)
 
 
 @router.post("/activar-cuenta", response_model=SesionRespuesta,
-             summary="El cliente invitado crea su contraseña y entra (el enlace sirve una sola vez)")
+             summary="El empleado o cliente invitado crea su contraseña, acepta los términos y entra (un solo uso)")
 def activar_cuenta(datos: ActivarCuentaEntrada, service: AuthService = Depends(get_auth_service)):
     return _sesion(service.activar_cuenta(datos.token, datos.contrasena, datos.confirmar_contrasena,
                                           datos.acepta_tratamiento_datos))

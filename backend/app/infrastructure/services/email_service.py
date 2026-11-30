@@ -35,6 +35,10 @@ class SmtpEmailService(IEmailService):
     def enviar_invitacion_cliente(self, correo: str, nombre: str, enlace: str, horas: int) -> None:
         self._enviar(self._mensaje_invitacion(correo, nombre, enlace, horas), correo, "Invitación de cliente")
 
+    def enviar_invitacion_empleado(self, correo: str, nombre: str, enlace: str, horas: int, es_nuevo: bool) -> None:
+        self._enviar(self._mensaje_invitacion_empleado(correo, nombre, enlace, horas, es_nuevo), correo,
+                     "Invitación de empleado")
+
     def _enviar(self, mensaje: EmailMessage, correo: str, que: str) -> None:
         if not self.usuario or not self.contrasena:
             log.error("[CORREO] Falta SMTP_USUARIO o SMTP_CONTRASENA en backend/.env (reinicia uvicorn después de editarlo).")
@@ -176,6 +180,46 @@ class SmtpEmailService(IEmailService):
             "Taller y Confecciones CDS"
         )
         mensaje.add_alternative(self._html_invitacion(nombre, enlace, horas), subtype="html")
+        return mensaje
+
+    def _mensaje_invitacion_empleado(self, correo: str, nombre: str, enlace: str, horas: int,
+                                     es_nuevo: bool) -> EmailMessage:
+        mensaje = EmailMessage()
+        mensaje["Subject"] = ("Bienvenido a Eslabón: activa tu cuenta" if es_nuevo
+                              else "Eslabón: nuevo enlace para activar tu cuenta")
+        mensaje["From"] = formataddr((self.remitente, self.usuario))
+        mensaje["To"] = correo
+        intro = ("El Taller y Confecciones CDS te registró como empleado en Eslabón." if es_nuevo
+                 else "El administrador del taller te envió un nuevo enlace para entrar a Eslabón.")
+        mensaje.set_content(
+            f"Hola {nombre},\n\n{intro}\n"
+            "Para entrar, activa tu cuenta creando tu propia contraseña:\n\n"
+            f"{enlace}\n\n"
+            f"El enlace sirve una sola vez y vence en {horas} horas. Si vence, pide al administrador que te lo reenvíe.\n\n"
+            "Taller y Confecciones CDS"
+        )
+        mensaje.add_alternative(f"""\
+<!doctype html>
+<html lang="es">
+  <body style="margin:0;padding:24px;background:#f4f4f5;font-family:Montserrat,Arial,Helvetica,sans-serif;color:#121212">
+    <table role="presentation" width="100%" style="max-width:480px;margin:auto;background:#ffffff;border-radius:16px;overflow:hidden">
+      <tr><td style="height:4px;background:linear-gradient(90deg,#C9A227,#E6B84A)"></td></tr>
+      <tr><td style="padding:32px">
+        <h2 style="margin:0 0 8px">Activa tu cuenta en Eslabón</h2>
+        <p style="margin:0 0 16px;color:#6B6B6B">Hola {nombre}, {intro[0].lower() + intro[1:]}</p>
+        <p style="margin:0 0 20px;color:#6B6B6B">Para entrar, crea tu propia contraseña:</p>
+        <p style="text-align:center;margin:0 0 20px">
+          <a href="{enlace}" style="display:inline-block;background:linear-gradient(135deg,#C9A227,#E6B84A);color:#121212;
+             font-weight:800;text-decoration:none;padding:14px 28px;border-radius:10px">Activar mi cuenta</a>
+        </p>
+        <p style="margin:0 0 8px;color:#9A9A9A;font-size:13px">El enlace sirve una sola vez y vence en {horas} horas.</p>
+        <p style="margin:0;color:#9A9A9A;font-size:13px">Si vence, pide al administrador del taller que te lo reenvíe.</p>
+        <hr style="border:none;border-top:1px solid #eee;margin:24px 0">
+        <p style="margin:0;color:#9A9A9A;font-size:12px">Taller y Confecciones CDS · Eslabón</p>
+      </td></tr>
+    </table>
+  </body>
+</html>""", subtype="html")
         return mensaje
 
     @staticmethod
