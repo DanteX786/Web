@@ -17,7 +17,9 @@ _SQL_USUARIOS = """
                us.telefono, us.direccion, us.documento, us.tipo_documento,
                c.nombre_contacto, c.tipo_telefono,
                COALESCE(e.debe_cambiar_contrasena, FALSE) AS debe_cambiar_contrasena,
-               us.id_usuario, us.estado_cuenta, us.fecha_invitacion
+               us.id_usuario, us.estado_cuenta, us.fecha_invitacion,
+               us.version_terminos AS version_terminos_aceptada,
+               (SELECT t.version FROM tb_terminos t WHERE t.vigente) AS version_terminos_vigente
           FROM tb_usuarios us
           LEFT JOIN empleados e ON e.id_empleados = us.id_empleado
           LEFT JOIN tb_clientes c ON c.nit = us.nit_cliente
@@ -162,6 +164,28 @@ class AuthRepository(IAuthRepository):
                         SET acepto_tratamiento_datos = TRUE, fecha_aceptacion_datos = now()
                       WHERE nit_cliente = :nit"""),
             {"nit": nit},
+        )
+        self.db.commit()
+
+    # ------------------------------------------------------------------ Términos y condiciones (CU_02.2.3)
+    def version_terminos_vigente(self) -> str | None:
+        return self.db.execute(text("SELECT version FROM tb_terminos WHERE vigente")).scalar()
+
+    def aceptar_terminos(self, id_usuario: str, version: str) -> None:
+        """Guarda la prueba de la aceptación (usuario, fecha y hora, versión) y la deja como la vigente del usuario."""
+        self.db.execute(
+            text("""INSERT INTO tb_aceptaciones_terminos (id_usuario, version)
+                    VALUES (:u, :v)
+                    ON CONFLICT (id_usuario, version) DO NOTHING"""),
+            {"u": id_usuario, "v": version},
+        )
+        self.db.execute(
+            text("""UPDATE tb_usuarios
+                        SET version_terminos = :v,
+                            acepto_tratamiento_datos = TRUE,
+                            fecha_aceptacion_datos = now()
+                      WHERE id_usuario = :u"""),
+            {"u": id_usuario, "v": version},
         )
         self.db.commit()
 
