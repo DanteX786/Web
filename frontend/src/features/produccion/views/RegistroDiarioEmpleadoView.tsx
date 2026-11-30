@@ -4,7 +4,6 @@ import { toast } from 'sonner';
 
 import { produccionService, type Asignacion } from '../services/produccionService';
 import { registroDiarioService, type RegistroDiario } from '../services/registroDiarioService';
-import { empleadoService, type Empleado } from '../../usuarios/services/empleadoService';
 import { mensajeError } from '../../../shared/utils/api';
 import { obtenerUsuario } from '../../auth/services/authService';
 import {
@@ -54,11 +53,9 @@ const problemaFila = (tarea: Asignacion, b: Borrador): string | null => {
 export const RegistroDiarioEmpleadoView: React.FC<RegistroDiarioEmpleadoViewProps> = ({ dark = false }) => {
   const t = tema(dark);
 
-  // El operario ve SUS tareas (sale de la sesión). El administrador puede elegir a cualquier operario.
+  // El operario ve SUS tareas (sale de la sesión). El administrador no entra aquí: usa "Registro Diario".
   const usuario = obtenerUsuario();
-  const esAdmin = usuario?.rol === 'Administrador';
-  const [empleados, setEmpleados] = useState<Empleado[]>([]);
-  const [idEmpleado, setIdEmpleado] = useState<string>(() => (esAdmin ? '' : usuario?.id ?? ''));
+  const idEmpleado = usuario?.id ?? '';
 
   const [tareas, setTareas] = useState<Asignacion[]>([]);
   const [registrosHoy, setRegistrosHoy] = useState<RegistroDiario[]>([]);
@@ -69,16 +66,6 @@ export const RegistroDiarioEmpleadoView: React.FC<RegistroDiarioEmpleadoViewProp
   const [enviando, setEnviando] = useState(false);
   const confirmarRef = useRef(confirmar);
   confirmarRef.current = confirmar;
-
-  useEffect(() => {
-    if (!esAdmin) return;
-    empleadoService.listar('Activo')
-      .then((lista) => {
-        setEmpleados(lista);
-        if (lista.length) setIdEmpleado((actual) => actual || (lista.find((e) => e.rol !== 'Administrador')?.id ?? lista[0].id));
-      })
-      .catch((e) => toast.error(mensajeError(e)));
-  }, [esAdmin]);
 
   // silencioso = actualización automática: no muestra "Cargando" ni borra lo que el operario está escribiendo
   const cargar = useCallback(async (silencioso = false) => {
@@ -185,7 +172,7 @@ export const RegistroDiarioEmpleadoView: React.FC<RegistroDiarioEmpleadoViewProp
     }
   };
 
-  const nombreOperario = esAdmin ? empleados.find((e) => e.id === idEmpleado)?.nombre : usuario?.nombre;
+  const nombreOperario = usuario?.nombre;
   const totalHoy = registrosHoy.reduce((s, r) => s + r.cantidad, 0);
   const defectuosasHoy = registrosHoy.reduce((s, r) => s + (r.cantidad_defectuosa ?? 0), 0);
   const totalPendiente = tareas.reduce((s, x) => s + x.cantidad_pendiente, 0);
@@ -206,14 +193,7 @@ export const RegistroDiarioEmpleadoView: React.FC<RegistroDiarioEmpleadoViewProp
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <UserCheck size={16} color={GOLD} />
-          {esAdmin ? (
-            <select value={idEmpleado} onChange={(e) => setIdEmpleado(e.target.value)} title="Como administrador puedes ver y reportar por cualquier operario"
-              style={estiloInput(dark, { width: 220, padding: '8px 10px' })}>
-              {empleados.map((e) => <option key={e.id} value={e.id}>{e.nombre}</option>)}
-            </select>
-          ) : (
-            <span style={{ fontSize: 13, fontWeight: 700 }}>{usuario?.nombre}</span>
-          )}
+          <span style={{ fontSize: 13, fontWeight: 700 }}>{usuario?.nombre}</span>
         </div>
       </div>
 

@@ -34,8 +34,8 @@ class RegistroDiarioService:
         dueno = self.repo.empleado_de_asignacion(id_detalle_de_produccion)
         if dueno is None:
             raise NotFoundError(f"No existe la asignación {id_detalle_de_produccion}.")
-        # El empleado solo reporta SUS asignaciones; el administrador puede reportar cualquiera
-        if dueno != id_usuario and not self.repo.es_administrador(id_usuario):
+        # Cada operario reporta solo SUS asignaciones (el administrador revisa y corrige en el historial)
+        if dueno != id_usuario:
             raise ForbiddenError("Solo puede registrar avance en sus propias asignaciones.")
         # Producción finalizada y "no superar lo asignado" las valida el trigger de la BD
         nuevo_id = self.repo.crear(id_detalle_de_produccion, cantidad, cantidad_defectuosa, motivo_defecto)
