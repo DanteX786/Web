@@ -38,12 +38,16 @@ const ORDEN_INICIO = [
 
 export const esAdministrador = (u: Usuario | null) => u?.rol === "Administrador";
 
-/** ¿El usuario puede abrir esta vista? El Administrador puede abrir todas (menos Mi perfil). */
+/** Vistas que son solo del operario: el Administrador no las ve (tiene su propia vista). */
+const SOLO_OPERARIO = ["registroDiarioEmpleado"];
+
+/** ¿El usuario puede abrir esta vista? El Administrador puede abrir todas (menos Mi perfil y las del operario). */
 export function puedeVer(usuario: Usuario | null, vista: string): boolean {
   if (!usuario) return false;
   // Mi perfil: el cliente lo edita y el empleado solo lo consulta. El administrador no lo necesita.
   if (vista === "miPerfil") return !esAdministrador(usuario);
-  if (esAdministrador(usuario)) return true;
+  // Registro diario: el administrador usa "Registro Diario" (historial); "Mis tareas" es del operario
+  if (esAdministrador(usuario)) return !SOLO_OPERARIO.includes(vista);
   const requeridos = PERMISOS_POR_VISTA[vista];
   if (!requeridos) return false; // vista desconocida: cerrada por seguridad
   return requeridos.some((p) => usuario.permisos.includes(p));
