@@ -39,6 +39,17 @@ def get_auth_service(db: Session = Depends(get_db)) -> AuthService:
 # Con contraseña temporal solo se puede crear la contraseña propia (o salir)
 RUTAS_CON_CONTRASENA_TEMPORAL = {"/api/auth/me", "/api/auth/primer-cambio", "/api/auth/cerrar-sesiones"}
 
+# Sin aceptar los términos vigentes solo se puede aceptarlos (o salir) — CA_02.2.3-02 / CA_02.2.3-04
+RUTAS_SIN_TERMINOS = RUTAS_CON_CONTRASENA_TEMPORAL | {"/api/auth/aceptar-terminos"}
+
+
+def _validar_puede_usar(request: Request, usuario: Usuario) -> None:
+    ruta = request.url.path
+    if usuario.debe_cambiar_contrasena and ruta not in RUTAS_CON_CONTRASENA_TEMPORAL:
+        raise ForbiddenError("Debes crear tu propia contraseña antes de usar el sistema.")
+    if usuario.debe_aceptar_terminos and ruta not in RUTAS_SIN_TERMINOS:
+        raise ForbiddenError("Debes aceptar los términos y condiciones y la política de datos antes de usar el sistema.")
+
 
 def get_usuario_actual(request: Request,
                        credenciales: HTTPAuthorizationCredentials | None = Depends(_bearer),
@@ -47,8 +58,7 @@ def get_usuario_actual(request: Request,
     if credenciales is None:
         raise TokenInvalidoError("Debes iniciar sesión.")
     usuario = service.usuario_desde_token(credenciales.credentials)
-    if usuario.debe_cambiar_contrasena and request.url.path not in RUTAS_CON_CONTRASENA_TEMPORAL:
-        raise ForbiddenError("Debes crear tu propia contraseña antes de usar el sistema.")
+    _validar_puede_usar(request, usuario)
     return usuario
 
 
@@ -60,8 +70,7 @@ def get_usuario_opcional(request: Request,
     if credenciales is None:
         return None
     usuario = service.usuario_desde_token(credenciales.credentials)
-    if usuario.debe_cambiar_contrasena and request.url.path not in RUTAS_CON_CONTRASENA_TEMPORAL:
-        raise ForbiddenError("Debes crear tu propia contraseña antes de usar el sistema.")
+    _validar_puede_usar(request, usuario)
     return usuario
 
 

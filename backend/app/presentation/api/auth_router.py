@@ -5,7 +5,7 @@ from app.application.auth_service import MENSAJE_CODIGO_ENVIADO, AuthService, Se
 from app.domain.entities.usuario import Usuario
 from app.presentation.dependencies.auth_dependencies import get_auth_service, get_usuario_actual
 from app.presentation.schemas.auth_schema import (
-    ActivarCuentaEntrada, CambiarContrasenaEntrada, CodigoEnviadoRespuesta, InvitacionRespuesta, ContrasenaActualEntrada,
+    AceptarTerminosEntrada, ActivarCuentaEntrada, CambiarContrasenaEntrada, CodigoEnviadoRespuesta, InvitacionRespuesta, ContrasenaActualEntrada,
     ContrasenaActualRespuesta, CorreoEntrada, LoginEntrada,
     MensajeRespuesta, PerfilEntrada, PrimerCambioEntrada, RegistroClienteEntrada, RestablecerEntrada, SesionRespuesta,
     TokenRestablecerRespuesta, UsuarioRespuesta, VerificarCodigoEntrada,
@@ -56,6 +56,7 @@ def registro(datos: RegistroClienteEntrada, service: AuthService = Depends(get_a
         nombre=datos.nombre, nombre_contacto=datos.nombre_contacto, correo=datos.correo,
         tipo_telefono=datos.tipo_telefono, telefono=datos.telefono, direccion=datos.direccion,
         contrasena=datos.contrasena, confirmar=datos.confirmar_contrasena,
+        acepta_terminos=datos.acepta_terminos, version_terminos=datos.version_terminos,
     ))
 
 
@@ -128,6 +129,14 @@ def primer_cambio(datos: PrimerCambioEntrada,
                   service: AuthService = Depends(get_auth_service)):
     return _sesion(service.primer_cambio(usuario, datos.contrasena_actual, datos.nueva_contrasena,
                                          datos.confirmar_contrasena))
+
+
+@router.post("/aceptar-terminos", response_model=UsuarioRespuesta,
+             summary="Aceptar los términos y condiciones y la política de datos (se pide antes de entrar)")
+def aceptar_terminos(datos: AceptarTerminosEntrada,
+                     usuario: Usuario = Depends(get_usuario_actual),
+                     service: AuthService = Depends(get_auth_service)):
+    return service.aceptar_terminos(usuario, datos.acepta, datos.version)
 
 
 @router.post("/cerrar-sesiones", response_model=MensajeRespuesta, summary="Cerrar sesión en todos los dispositivos")
