@@ -1,7 +1,7 @@
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
-from app.domain.entities.rol import Permiso, Rol
+from app.domain.entities.rol import Permiso, Privilegio, Rol
 from app.domain.interfaces.rol_repository import IRolRepository
 
 # id_rol y descripcion_rol se entregan como "id" y "descripcion", que son los nombres que usa el frontend
@@ -18,19 +18,34 @@ class RolRepository(IRolRepository):
     # ---------- Lectura ----------
 
     def _permisos_de(self, ids_roles: list[str]) -> dict[str, list[Permiso]]:
-        """Devuelve los permisos de varios roles en una sola consulta: {id_rol: [Permiso, ...]}."""
+        """Devuelve los permisos de varios roles, cada uno con los ids de sus privilegios:
+        {id_rol: [Permiso(id, descripcion, privilegios=[...]), ...]}.
+        Un permiso sin filas en rol_x_permiso_x_privilegio (asignado antes de que existieran
+        los privilegios) se muestra con todos, igual que como funcionaba antes."""
         resultado: dict[str, list[Permiso]] = {i: [] for i in ids_roles}
         if not ids_roles:
             return resultado
         sql = text("""
-            SELECT rp.id_rol, p.id_permiso AS id, p.descripcion
+            SELECT rp.id_rol, p.id_permiso AS id, p.descripcion,
+                   COALESCE(array_agg(x.id_privilegio ORDER BY x.id_privilegio)
+                            FILTER (WHERE x.id_privilegio IS NOT NULL), '{}') AS privilegios
               FROM rol_x_permiso rp
               JOIN permisos p ON p.id_permiso = rp.id_permiso
+              LEFT JOIN rol_x_permiso_x_privilegio x
+                     ON x.id_rol = rp.id_rol AND x.id_permiso = rp.id_permiso
              WHERE rp.id_rol IN :ids
+             GROUP BY rp.id_rol, p.id_permiso, p.descripcion
              ORDER BY p.id_permiso
         """).bindparams(bindparam("ids", expanding=True))
+        todos = None
         for f in self.db.execute(sql, {"ids": ids_roles}).mappings():
-            resultado[f["id_rol"]].append(Permiso(id=f["id"], descripcion=f["descripcion"]))
+            privilegios = list(f["privilegios"])
+            if not privilegios:
+                todos = todos if todos is not None else [pr.id for pr in self.listar_privilegios()]
+                privilegios = todos
+            resultado[f["id_rol"]].append(
+                Permiso(id=f["id"], descripcion=f["descripcion"], privilegios=privilegios)
+            )
         return resultado
 
     def listar(self, estado: str | None = None) -> list[Rol]:
@@ -59,6 +74,12 @@ class RolRepository(IRolRepository):
         ).mappings()
         return [Permiso(**f) for f in filas]
 
+    def listar_privilegios(self) -> list[Privilegio]:
+        filas = self.db.execute(
+            text("SELECT id_privilegio AS id, descripcion FROM privilegios ORDER BY id_privilegio")
+        ).mappings()
+        return [Privilegio(**f) for f in filas]
+
     def permisos_existen(self, ids_permisos: list[str]) -> bool:
         sql = text("SELECT COUNT(*) FROM permisos WHERE id_permiso IN :ids").bindparams(
             bindparam("ids", expanding=True)
@@ -83,16 +104,24 @@ class RolRepository(IRolRepository):
 
     # ---------- Escritura ----------
 
-    def _guardar_permisos(self, id_rol: str, ids_permisos: list[str]) -> None:
-        """Reemplaza los permisos del rol en la tabla rol_x_permiso. NO hace commit."""
+    def _guardar_permisos(self, id_rol: str, asignaciones: dict[str, list[str]]) -> None:
+        """Reemplaza los permisos del rol y sus privilegios
+        (tablas rol_x_permiso y rol_x_permiso_x_privilegio). NO hace commit."""
+        # Al borrar de rol_x_permiso, sus privilegios se borran en cascada
         self.db.execute(text("DELETE FROM rol_x_permiso WHERE id_rol = :id"), {"id": id_rol})
-        for id_permiso in dict.fromkeys(ids_permisos):  # quita repetidos sin cambiar el orden
+        for id_permiso, privilegios in asignaciones.items():
             self.db.execute(
                 text("INSERT INTO rol_x_permiso (id_rol, id_permiso) VALUES (:rol, :permiso)"),
                 {"rol": id_rol, "permiso": id_permiso},
             )
+            for id_privilegio in privilegios:
+                self.db.execute(
+                    text("""INSERT INTO rol_x_permiso_x_privilegio (id_rol, id_permiso, id_privilegio)
+                            VALUES (:rol, :permiso, :privilegio)"""),
+                    {"rol": id_rol, "permiso": id_permiso, "privilegio": id_privilegio},
+                )
 
-    def crear(self, datos: dict, ids_permisos: list[str]) -> Rol:
+    def crear(self, datos: dict, asignaciones: dict[str, list[str]]) -> Rol:
         campos = [c for c in CAMPOS_EDITABLES if c in datos]
         sql = f"""
             INSERT INTO roles ({", ".join(campos)})
@@ -101,14 +130,14 @@ class RolRepository(IRolRepository):
         """
         try:
             id_rol = self.db.execute(text(sql), {c: datos[c] for c in campos}).scalar_one()
-            self._guardar_permisos(id_rol, ids_permisos)
-            self.db.commit()  # rol y permisos se guardan juntos o no se guarda nada
+            self._guardar_permisos(id_rol, asignaciones)
+            self.db.commit()  # rol, permisos y privilegios se guardan juntos o no se guarda nada
         except Exception:
             self.db.rollback()
             raise
         return self.obtener(id_rol)
 
-    def actualizar(self, id_rol: str, datos: dict, ids_permisos: list[str] | None) -> Rol | None:
+    def actualizar(self, id_rol: str, datos: dict, asignaciones: dict[str, list[str]] | None) -> Rol | None:
         campos = [c for c in CAMPOS_EDITABLES if c in datos]
         try:
             if campos:
@@ -118,8 +147,8 @@ class RolRepository(IRolRepository):
                     text(f"UPDATE roles SET {', '.join(f'{c} = :{c}' for c in campos)} WHERE id_rol = :id"),
                     params,
                 )
-            if ids_permisos is not None:
-                self._guardar_permisos(id_rol, ids_permisos)
+            if asignaciones is not None:
+                self._guardar_permisos(id_rol, asignaciones)
             self.db.commit()
         except Exception:
             self.db.rollback()
@@ -137,4 +166,4 @@ class RolRepository(IRolRepository):
         except Exception:
             self.db.rollback()
             raise
-        return fila is not None
+        return fila is not None

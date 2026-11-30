@@ -236,7 +236,7 @@ export const ProduccionView: React.FC<ProduccionViewProps> = ({ dark = false }) 
         empleadoService.listar('Activo'),
         tipoPiezaService.listar('Activo'),
         procesoService.listar('Activo'),
-        insumoService.listar(),
+        insumoService.listar().then((lista) => lista.filter((i) => i.estado !== 'Inactivo')),
       ]);
       const nuevo = { empleados, piezas, procesos, insumos };
       setCat(nuevo);

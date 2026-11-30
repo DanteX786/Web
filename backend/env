@@ -1,0 +1,14 @@
+# Configuración local del backend. NO se sube a Git (está en .gitignore).
+
+# Base de datos en Neon (proyecto frosty-mode-93894944, rama principal)
+DATABASE_URL=postgresql+psycopg://neondb_owner:npg_cg6QNFWMl7Ua@ep-red-surf-bdre6j4j-pooler.c-8.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require
+
+# Clave para firmar las sesiones (JWT). Cualquier texto largo y secreto.
+JWT_SECRET=ElUFR7A1_qXXgurvW0Tpy8IPPWtjyoBGLTBOlGXs4DjEvOXnAZwKwirzBLWnXH62
+
+FRONTEND_URL=http://localhost:5173
+
+# Correo (Gmail con contraseña de aplicación). Sin esto no salen los correos:
+# contraseña temporal de empleados, recuperar contraseña e invitaciones a clientes.
+SMTP_USUARIO=
+SMTP_CONTRASENA=

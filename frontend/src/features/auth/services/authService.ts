@@ -45,6 +45,8 @@ export interface Usuario {
   /** Tabla maestra de usuarios: Sin acceso | Invitado | Activa */
   estado_cuenta?: EstadoCuenta;
   permisos: string[];
+  /** Privilegios por permiso: { "Gestionar clientes": ["Ver", "Crear"], ... } */
+  privilegios?: Record<string, string[]>;
 }
 
 export type EstadoCuenta = "Sin acceso" | "Invitado" | "Activa";

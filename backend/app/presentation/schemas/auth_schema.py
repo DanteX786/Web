@@ -85,6 +85,7 @@ class UsuarioRespuesta(BaseModel):
     version_terminos_vigente: str | None = None
     estado_cuenta: str = "Activa"
     permisos: list[str]
+    privilegios: dict[str, list[str]] = {}   # {"Gestionar clientes": ["Ver", "Crear"], ...}
 
 
 class SesionRespuesta(BaseModel):

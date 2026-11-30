@@ -11,7 +11,8 @@ TABLA_DETALLE_COMPRAS = "tb_detalle_compras"
 # Los nombres se cambian a los que usa el frontend. El tipo se trae con un JOIN para mostrar su nombre.
 SELECT_INSUMOS = """
     SELECT i.id_insumos AS id, i.nombre, i.descripcion_insumo AS descripcion, i.stock,
-           i.id_tipo_insumo AS tipo_id, t.nombre AS tipo_nombre
+           i.id_tipo_insumo AS tipo_id, t.nombre AS tipo_nombre,
+           i.unidad_medida, i.stock_minimo, i.stock_maximo, i.estado
       FROM tb_insumos i
       LEFT JOIN tb_tipo_insumos t ON t.id_tipo_insumos = i.id_tipo_insumo
 """
@@ -22,6 +23,10 @@ CAMPOS_EDITABLES = {
     "descripcion": "descripcion_insumo",
     "stock": "stock",
     "tipo_id": "id_tipo_insumo",
+    "unidad_medida": "unidad_medida",
+    "stock_minimo": "stock_minimo",
+    "stock_maximo": "stock_maximo",
+    "estado": "estado",
 }
 
 
@@ -47,13 +52,19 @@ class InsumoRepository(IInsumoRepository):
 
     def listar_tipos(self) -> list[TipoInsumo]:
         filas = self.db.execute(
-            text("SELECT id_tipo_insumos AS id, nombre FROM tb_tipo_insumos ORDER BY id_tipo_insumos")
+            text("SELECT id_tipo_insumos AS id, nombre, estado FROM tb_tipo_insumos ORDER BY id_tipo_insumos")
         ).mappings()
         return [TipoInsumo(**f) for f in filas]
 
     def existe_tipo(self, id_tipo: str) -> bool:
         return bool(self.db.execute(
             text("SELECT EXISTS (SELECT 1 FROM tb_tipo_insumos WHERE id_tipo_insumos = :id)"),
+            {"id": id_tipo},
+        ).scalar())
+
+    def tipo_activo(self, id_tipo: str) -> bool:
+        return bool(self.db.execute(
+            text("SELECT EXISTS (SELECT 1 FROM tb_tipo_insumos WHERE id_tipo_insumos = :id AND estado = 'Activo')"),
             {"id": id_tipo},
         ).scalar())
 

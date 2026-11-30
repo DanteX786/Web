@@ -1,657 +1,446 @@
-import React, { useState, useEffect } from 'react';
-import { Plus, Search, Pencil, Trash2, X, AlertTriangle } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Eye, Pencil, Trash2, Package, Power, AlertTriangle } from 'lucide-react';
 import { toast } from 'sonner';
-import { BotonExcel } from '../../../shared/components/BotonExcel';
 import { exportarExcel, subtituloExportacion } from '../../../shared/utils/excel';
 
 import { mensajeError } from '../../../shared/utils/api';
-import { insumoService, type Insumo as InsumoApi, type TipoInsumo } from '../services/insumoService';
-
-// ==========================================
-// CONSTANTES DE DISEÑO - SISTEMA STITCHER
-// ==========================================
-const GOLD = "#C9A227";
-const GOLD_LIGHT = "#E6B84A";
-const DANGER = "#DC3545";
-const DANGER_BG = "#FDECEA";
-const DANGER_TXT = "#721c24";
-const SUCCESS_BG = "#DCF7E6";
-const SUCCESS_TXT = "#155724";
-
-const ESTILO_ERROR = { background: DANGER_BG, border: `1px solid ${DANGER}`, color: DANGER_TXT, fontFamily: 'Montserrat, sans-serif' };
-const ESTILO_OK = { background: SUCCESS_BG, border: '1px solid #28A745', color: SUCCESS_TXT, fontFamily: 'Montserrat, sans-serif' };
-const notificarError = (msg: string) => toast.error(msg, { style: ESTILO_ERROR });
-const notificarOk = (msg: string) => toast.success(msg, { style: ESTILO_OK });
-
-const STOCK_BAJO = 10;
-
-interface Insumo {
-  id: string;
-  nombre: string;
-  descripcion: string;
-  stock: number;
-  tipoId: string;
-  tipoNombre: string;
-}
+import { EstadoSelect } from '../../../shared/components/EstadoSelect';
+import {
+  insumoService,
+  UNIDADES_MEDIDA,
+  type EstadoInsumo,
+  type Insumo,
+  type TipoInsumo,
+} from '../services/insumoService';
+import {
+  GOLD, SUCCESS, DANGER, FONT,
+  tema, estiloInput, coincide, useAutoRefresco,
+  IdBadge, ActionCircleBtn, TableShell, FilaMensaje, Modal, Field, ModuleHeader, Paginacion, ConfirmDialog,
+} from '../../produccion/components/ui';
 
 interface Props {
   dark?: boolean;
 }
 
-/** Convierte un insumo de la API al formato que usa esta vista. */
-const aInsumo = (i: InsumoApi): Insumo => ({
-  id: i.id,
-  nombre: i.nombre,
-  descripcion: i.descripcion ?? '',
-  stock: i.stock,
-  tipoId: i.tipo_id ?? '',
-  tipoNombre: i.tipo_nombre ?? '',
+const POR_PAGINA = 8;
+
+/** "Unidad" -> "unidades", "Metro" -> "metros", "Cono" -> "conos" */
+export const unidadPlural = (unidad: string) => {
+  const u = (unidad || 'Unidad').toLowerCase();
+  return /[aeiou]$/.test(u) ? `${u}s` : `${u}es`;
+};
+
+/** Stock bajo: el insumo está en su stock mínimo o por debajo. */
+const stockBajo = (i: Insumo) => i.stock <= i.stock_minimo;
+
+// ==========================================
+// FORMULARIO Y VALIDACIONES (las mismas reglas del backend)
+// ==========================================
+type Campo = 'nombre' | 'tipo_id' | 'descripcion' | 'unidad_medida' | 'stock' | 'stock_minimo' | 'stock_maximo';
+
+interface Formulario {
+  nombre: string;
+  tipo_id: string;
+  descripcion: string;
+  unidad_medida: string;
+  stock: string;
+  stock_minimo: string;
+  stock_maximo: string;
+}
+
+const formularioVacio = (tipo = ''): Formulario => ({
+  nombre: '', tipo_id: tipo, descripcion: '', unidad_medida: 'Unidad', stock: '', stock_minimo: '', stock_maximo: '',
 });
 
+/** Valida un número entero 0 o mayor escrito en un campo. */
+const errorEntero = (valor: string, etiqueta: string): string | null => {
+  if (valor.trim() === '') return `Escribe el ${etiqueta}.`;
+  const n = Number(valor);
+  if (!Number.isInteger(n)) return `El ${etiqueta} debe ser un número entero.`;
+  if (n < 0) return `El ${etiqueta} no puede ser negativo.`;
+  return null;
+};
+
 export const InsumosView: React.FC<Props> = ({ dark = false }) => {
-  const [busqueda, setBusqueda] = useState('');
-  
+  const t = tema(dark);
+
   const [insumos, setInsumos] = useState<Insumo[]>([]);
-  const [tiposDisponibles, setTiposDisponibles] = useState<TipoInsumo[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [tipos, setTipos] = useState<TipoInsumo[]>([]);
+  const [cargando, setCargando] = useState(true);
 
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [formId, setFormId] = useState('');
-  const [nombre, setNombre] = useState('');
-  const [descripcion, setDescripcion] = useState('');
-  const [stock, setStock] = useState<number | ''>('');
-  const [tipoIdSeleccionado, setTipoIdSeleccionado] = useState('');
-  const [deleteItem, setDeleteItem] = useState<Insumo | null>(null);
+  const [busqueda, setBusqueda] = useState('');
+  const [filtroEstado, setFiltroEstado] = useState<'' | EstadoInsumo>('');
+  const [pagina, setPagina] = useState(1);
 
-  // CARGA INICIAL + NOTIFICACIÓN AUTOMÁTICA DE STOCK BAJO
-  useEffect(() => {
-    const cargar = async () => {
-      setLoading(true);
-      try {
-        const [lista, tipos] = await Promise.all([
-          insumoService.listar(),
-          insumoService.listarTipos(),
-        ]);
-        setInsumos(lista.map(aInsumo));
-        setTiposDisponibles(tipos);
+  // Formulario (crear / editar)
+  const [modal, setModal] = useState<{ insumo: Insumo | null } | null>(null);
+  const [form, setForm] = useState<Formulario>(formularioVacio());
+  const [tocados, setTocados] = useState<Partial<Record<Campo, boolean>>>({});
+  const [guardando, setGuardando] = useState(false);
 
-        const insumosBajos = lista.filter(i => i.stock <= STOCK_BAJO);
-        if (insumosBajos.length > 0) {
-          toast.warning(`¡Atención! Hay ${insumosBajos.length} insumo(s) con stock bajo en el taller.`, {
-            style: ESTILO_ERROR
-          });
-        }
-      } catch (e) {
-        notificarError(mensajeError(e));
-      } finally {
-        setLoading(false);
+  // Otras ventanas
+  const [detalle, setDetalle] = useState<Insumo | null>(null);
+  const [cambioEstado, setCambioEstado] = useState<{ insumo: Insumo; nuevo: EstadoInsumo } | null>(null);
+  const [confirmEliminar, setConfirmEliminar] = useState<Insumo | null>(null);
+  const [procesando, setProcesando] = useState(false);
+
+  const avisoStockMostrado = useRef(false);
+
+  const cargar = useCallback(async (silencioso = false) => {
+    if (!silencioso) setCargando(true);
+    try {
+      const [lista, listaTipos] = await Promise.all([insumoService.listar(), insumoService.listarTipos()]);
+      setInsumos(lista);
+      setTipos(listaTipos);
+      // Aviso de stock bajo (solo la primera vez que se abre el módulo)
+      const bajos = lista.filter((i) => i.estado === 'Activo' && stockBajo(i));
+      if (!avisoStockMostrado.current && bajos.length > 0) {
+        toast.warning(`¡Atención! Hay ${bajos.length} insumo(s) en su stock mínimo o por debajo.`);
       }
-    };
-    cargar();
+      avisoStockMostrado.current = true;
+    } catch (e) {
+      if (!silencioso) toast.error(mensajeError(e));
+    } finally {
+      if (!silencioso) setCargando(false);
+    }
   }, []);
 
-  const bg = dark ? "#121212" : "#F8F9FA";
-  const cardBg = dark ? "#1E1E1E" : "#FFFFFF";
-  const surfaceBg = dark ? "#252525" : "#F8F8F8";
-  const inputBg = dark ? "#2A2A2A" : "#F3F3F5";
-  const fg = dark ? "#F8F9FA" : "#121212";
-  const subtle = dark ? "#9A9A9A" : "#6B6B6B";
-  const borderNormal = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.08)";
+  useEffect(() => { cargar(); }, [cargar]);
+  useAutoRefresco(() => { if (!modal) cargar(true); });
 
-  const handleOpenCreate = () => {
-    setEditingId(null);
-    setFormId('Se genera al guardar');
-    setNombre('');
-    setDescripcion('');
-    setStock('');
-    setTipoIdSeleccionado(tiposDisponibles[0]?.id ?? '');
-    setIsModalOpen(true);
+  // Tipos que se pueden elegir: los activos (y el que ya tiene el insumo, aunque esté inactivo)
+  const tiposElegibles = tipos.filter((tp) => tp.estado !== 'Inactivo' || tp.id === modal?.insumo?.tipo_id);
+  // Unidades: Unidad y Metro (y la que ya tenga el insumo si es otra, ej. "Cono")
+  const unidades = useMemo(() => {
+    const actual = modal?.insumo?.unidad_medida;
+    return actual && !(UNIDADES_MEDIDA as readonly string[]).includes(actual) ? [...UNIDADES_MEDIDA, actual] : [...UNIDADES_MEDIDA];
+  }, [modal]);
+
+  // ---------- Validación en vivo (se recalcula con cada tecla) ----------
+  const errores = useMemo(() => {
+    const e: Partial<Record<Campo, string | null>> = {};
+    const nombre = form.nombre.trim();
+    if (!nombre) e.nombre = 'Escribe el nombre del insumo.';
+    else if (nombre.length < 2) e.nombre = 'El nombre debe tener al menos 2 caracteres.';
+    else if (insumos.some((i) => i.id !== modal?.insumo?.id && i.nombre.trim().toLowerCase() === nombre.toLowerCase())) {
+      e.nombre = 'Ya existe un insumo con ese nombre.';
+    }
+    if (!form.tipo_id) e.tipo_id = 'Selecciona el tipo de insumo.';
+    if (form.descripcion.length > 255) e.descripcion = 'La descripción no puede pasar de 255 caracteres.';
+    if (!form.unidad_medida) e.unidad_medida = 'Selecciona la unidad de medida.';
+    if (!modal?.insumo) e.stock = errorEntero(form.stock, 'stock inicial');
+    e.stock_minimo = errorEntero(form.stock_minimo, 'stock mínimo');
+    e.stock_maximo = errorEntero(form.stock_maximo, 'stock máximo');
+    if (!e.stock_minimo && !e.stock_maximo && Number(form.stock_maximo) < Number(form.stock_minimo)) {
+      e.stock_maximo = 'El stock máximo no puede ser menor que el mínimo.';
+    }
+    return e;
+  }, [form, insumos, modal]);
+
+  const hayErrores = Object.values(errores).some(Boolean);
+  const errorVisible = (c: Campo) => (tocados[c] ? errores[c] ?? null : null);
+
+  // Al escribir se marca el campo como tocado, así el error aparece de inmediato
+  const cambiar = (c: Campo, valor: string) => {
+    setForm((f) => ({ ...f, [c]: valor }));
+    setTocados((tc) => ({ ...tc, [c]: true }));
+  };
+  const salir = (c: Campo) => setTocados((tc) => ({ ...tc, [c]: true }));
+
+  const abrirNuevo = () => {
+    setForm(formularioVacio(tipos.find((tp) => tp.estado !== 'Inactivo')?.id ?? ''));
+    setTocados({});
+    setModal({ insumo: null });
   };
 
-  const handleOpenEdit = (insumo: Insumo) => {
-    setEditingId(insumo.id);
-    setFormId(insumo.id);
-    setNombre(insumo.nombre);
-    setDescripcion(insumo.descripcion);
-    setStock(insumo.stock);
-    setTipoIdSeleccionado(insumo.tipoId);
-    setIsModalOpen(true);
+  const abrirEditar = (i: Insumo) => {
+    setForm({
+      nombre: i.nombre, tipo_id: i.tipo_id ?? '', descripcion: i.descripcion ?? '', unidad_medida: i.unidad_medida || 'Unidad',
+      stock: String(i.stock), stock_minimo: String(i.stock_minimo), stock_maximo: String(i.stock_maximo),
+    });
+    setTocados({});
+    setModal({ insumo: i });
   };
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (saving) return;
-
-    if (!nombre.trim()) {
-      notificarError('El nombre es obligatorio');
+  const guardar = async () => {
+    if (!modal || guardando) return;
+    if (hayErrores) {
+      // Muestra todos los errores que falten
+      setTocados({ nombre: true, tipo_id: true, descripcion: true, unidad_medida: true, stock: true, stock_minimo: true, stock_maximo: true });
+      toast.error('Revisa los campos marcados en rojo.');
       return;
     }
-
-    if (!editingId && (stock === '' || Number(stock) < 0 || !Number.isInteger(Number(stock)))) {
-      notificarError('Ingrese un stock válido (número entero, 0 o mayor)');
-      return;
-    }
-
-    if (!tipoIdSeleccionado) {
-      notificarError('Seleccione un tipo de insumo');
-      return;
-    }
-
-    setSaving(true);
+    const datos = {
+      nombre: form.nombre.trim(),
+      descripcion: form.descripcion.trim() || null,
+      tipo_id: form.tipo_id,
+      unidad_medida: form.unidad_medida,
+      stock_minimo: Number(form.stock_minimo),
+      stock_maximo: Number(form.stock_maximo),
+    };
+    setGuardando(true);
     try {
-      if (editingId) {
+      if (modal.insumo) {
         // El stock no se envía: lo modifican las compras y la producción
-        const actualizado = await insumoService.actualizar(editingId, {
-          nombre: nombre.trim(),
-          descripcion: descripcion.trim() || null,
-          tipo_id: tipoIdSeleccionado,
-        });
-        setInsumos(prev => prev.map(i => i.id === editingId ? aInsumo(actualizado) : i));
-        notificarOk('Insumo actualizado correctamente');
+        await insumoService.actualizar(modal.insumo.id, datos);
+        toast.success('Insumo actualizado correctamente.');
       } else {
-        const nuevo = await insumoService.crear({
-          nombre: nombre.trim(),
-          descripcion: descripcion.trim() || null,
-          stock: Number(stock),
-          tipo_id: tipoIdSeleccionado,
-        });
-        setInsumos(prev => [...prev, aInsumo(nuevo)]);
-        notificarOk('Insumo creado correctamente');
+        await insumoService.crear({ ...datos, stock: Number(form.stock) });
+        toast.success('Insumo creado correctamente.');
       }
-      setIsModalOpen(false);
-    } catch (err) {
-      notificarError(mensajeError(err));
+      setModal(null);
+      await cargar(true);
+    } catch (e) {
+      toast.error(mensajeError(e), { duration: 8000 });
     } finally {
-      setSaving(false);
+      setGuardando(false);
     }
   };
 
-  const handleConfirmDelete = async () => {
-    if (!deleteItem) return;
+  // ---------- Cambiar estado y eliminar (siempre con confirmación) ----------
+  const ejecutar = async (accion: () => Promise<unknown>, ok: string, cerrar: () => void) => {
+    setProcesando(true);
     try {
-      await insumoService.eliminar(deleteItem.id);
-      setInsumos(prev => prev.filter(i => i.id !== deleteItem.id));
-      notificarOk('Insumo eliminado');
-    } catch (err) {
-      notificarError(mensajeError(err));
+      await accion();
+      toast.success(ok);
+      cerrar();
+      await cargar(true);
+    } catch (e) {
+      toast.error(mensajeError(e), { duration: 8000 });
     } finally {
-      setDeleteItem(null);
+      setProcesando(false);
     }
   };
 
-  const insumosFiltrados = insumos.filter(i =>
-    i.nombre.toLowerCase().includes(busqueda.toLowerCase()) ||
-    i.descripcion.toLowerCase().includes(busqueda.toLowerCase()) ||
-    i.id.toLowerCase().includes(busqueda.toLowerCase()) ||
-    i.tipoNombre.toLowerCase().includes(busqueda.toLowerCase())
-  );
-     
-  // Lógica para seccionar los datos por página
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 5;
-  const indexOfLastItem = currentPage * itemsPerPage;
-  const indexOfFirstItem = indexOfLastItem - itemsPerPage;
-  const currentItems = insumosFiltrados.slice(indexOfFirstItem, indexOfLastItem);
-  const totalPages = Math.ceil(insumosFiltrados.length / itemsPerPage);
+  // ---------- Búsqueda (por cualquier dato del insumo), filtro y paginación ----------
+  const filtrados = useMemo(() => insumos
+    .filter((i) => !filtroEstado || i.estado === filtroEstado)
+    .filter((i) => coincide(busqueda, [
+      i.id, i.nombre, i.descripcion, i.stock, i.tipo_id, i.tipo_nombre, i.unidad_medida, unidadPlural(i.unidad_medida),
+      i.stock_minimo, i.stock_maximo, i.estado, stockBajo(i) ? 'Stock bajo' : '',
+    ])), [insumos, busqueda, filtroEstado]);
 
-  /** Exporta los insumos de la tabla (con la búsqueda aplicada, todas las páginas). */
+  useEffect(() => { setPagina(1); }, [busqueda, filtroEstado]);
+  const totalPaginas = Math.max(1, Math.ceil(filtrados.length / POR_PAGINA));
+  const visibles = filtrados.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
+
+  /** Exporta los insumos de la tabla (con la búsqueda y el filtro aplicados, todas las páginas). */
   const descargarExcel = () => exportarExcel({
     archivo: 'insumos', hoja: 'Insumos', titulo: 'Insumos del taller',
-    subtitulo: subtituloExportacion(busqueda, insumosFiltrados.length),
-    filas: insumosFiltrados,
+    subtitulo: subtituloExportacion(busqueda, filtrados.length) + (filtroEstado ? ` · Estado: ${filtroEstado}` : ''),
+    filas: filtrados,
     columnas: [
-      { titulo: 'ID insumo', valor: i => i.id },
-      { titulo: 'Nombre', valor: i => i.nombre },
-      { titulo: 'Categoría', valor: i => i.tipoNombre },
-      { titulo: 'Descripción', valor: i => i.descripcion, ancho: 40 },
-      { titulo: 'Stock', valor: i => i.stock, tipo: 'numero' },
+      { titulo: 'ID insumo', valor: (i) => i.id },
+      { titulo: 'Nombre', valor: (i) => i.nombre },
+      { titulo: 'Tipo', valor: (i) => i.tipo_nombre },
+      { titulo: 'Descripción', valor: (i) => i.descripcion, ancho: 40 },
+      { titulo: 'Unidad', valor: (i) => i.unidad_medida },
+      { titulo: 'Stock', valor: (i) => i.stock, tipo: 'numero' },
+      { titulo: 'Stock mínimo', valor: (i) => i.stock_minimo, tipo: 'numero' },
+      { titulo: 'Stock máximo', valor: (i) => i.stock_maximo, tipo: 'numero' },
+      { titulo: 'Estado', valor: (i) => i.estado },
     ],
   });
 
-  return (
-    <div style={{ backgroundColor: bg, color: fg, minHeight: '100vh', padding: 24, fontFamily: 'Montserrat, sans-serif', boxSizing: 'border-box' }}>
-      
-      {/* ENCABEZADO DEL MÓDULO */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-        <div>
-          <h2 style={{ fontSize: 24, fontWeight: 800, margin: '0 0 4px', color: fg }}>Insumos</h2>
-          <p style={{ fontSize: 13, color: subtle, margin: 0 }}>Materiales e insumos disponibles en el taller</p>
-        </div>
+  const celda: React.CSSProperties = { padding: '12px 14px' };
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-            <Search size={14} color={subtle} style={{ position: 'absolute', left: 12 }} />
-            <input
-              type="text"
-              placeholder="Buscar..."
-              value={busqueda}
-              onChange={(e) => setBusqueda(e.target.value)}
-              style={{
-                width: 220, padding: '8px 12px 8px 36px', borderRadius: 8,
-                border: `1px solid ${borderNormal}`, background: surfaceBg, color: fg,
-                fontSize: 13, outline: 'none', fontFamily: 'Montserrat, sans-serif', transition: 'border-color 0.2s'
-              }}
-              onFocus={(e) => { e.target.style.borderColor = GOLD; }}
-              onBlur={(e) => { e.target.style.borderColor = borderNormal; }}
-            />
-          </div>
-
-          <BotonExcel onClick={descargarExcel} cantidad={insumosFiltrados.length} dark={dark} />
-
-          <button
-            onClick={handleOpenCreate}
-            style={{
-              background: `linear-gradient(135deg, #C9A227, ${GOLD}, ${GOLD_LIGHT})`,
-              color: '#121212', fontWeight: 700, fontSize: 14, borderRadius: 10,
-              padding: '8px 16px', border: 'none', cursor: 'pointer',
-              display: 'flex', alignItems: 'center', gap: 6, fontFamily: 'Montserrat, sans-serif'
-            }}
-          >
-            <Plus size={14} /> Nuevo insumo
-          </button>
-        </div>
-      </div>
-
-      {/* TABLA PRINCIPAL */}
-      <div style={{
-        borderRadius: 12, overflow: 'hidden',
-        border: `1px solid ${dark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)'}`,
-        background: cardBg
-      }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
-          <thead>
-            <tr style={{ background: dark ? '#252525' : '#FAFAFA', borderBottom: `2px solid ${GOLD}` }}>
-              <th style={{ textTransform: 'uppercase', fontSize: 10, fontWeight: 700, color: GOLD, letterSpacing: '0.05em', padding: '12px 16px', whiteSpace: 'nowrap' }}>
-                ID Insumo
-              </th>
-              <th style={{ textTransform: 'uppercase', fontSize: 10, fontWeight: 700, color: GOLD, letterSpacing: '0.05em', padding: '12px 16px', whiteSpace: 'nowrap' }}>
-                Nombre
-              </th>
-              <th style={{ textTransform: 'uppercase', fontSize: 10, fontWeight: 700, color: GOLD, letterSpacing: '0.05em', padding: '12px 16px', whiteSpace: 'nowrap' }}>
-                Descripción
-              </th>
-              <th style={{ textTransform: 'uppercase', fontSize: 10, fontWeight: 700, color: GOLD, letterSpacing: '0.05em', padding: '12px 16px', whiteSpace: 'nowrap' }}>
-                Stock
-              </th>
-              <th style={{ textTransform: 'uppercase', fontSize: 10, fontWeight: 700, color: GOLD, letterSpacing: '0.05em', padding: '12px 16px', whiteSpace: 'nowrap' }}>
-                ID Tip. Insumo
-              </th>
-              <th style={{ textTransform: 'uppercase', fontSize: 10, fontWeight: 700, color: GOLD, letterSpacing: '0.05em', padding: '12px 16px', textAlign: 'right', whiteSpace: 'nowrap' }}>
-                Acciones
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {insumosFiltrados.length === 0 ? (
-              <tr>
-                <td colSpan={6} style={{ textAlign: 'center', padding: 24, color: subtle, fontSize: 13 }}>
-                  {loading ? 'Cargando insumos...' : 'No se encontraron registros.'}
-                </td>
-              </tr>
-            ) : (
-              currentItems.map((insumo) => {
-                const stockBajo = insumo.stock <= STOCK_BAJO;
-                return (
-                  <tr key={insumo.id} style={{ borderBottom: `1px solid ${dark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.04)'}` }}>
-                    
-                    <td style={{ padding: '12px 16px', verticalAlign: 'middle' }}>
-                      <span style={{
-                        display: 'inline-flex', alignItems: 'center',
-                        background: `${GOLD}1F`, color: GOLD,
-                        fontFamily: 'monospace', fontSize: 11, fontWeight: 700,
-                        padding: '3px 8px', borderRadius: 6
-                      }}>
-                        {insumo.id}
-                      </span>
-                    </td>
-
-                    <td style={{ padding: '12px 16px', verticalAlign: 'middle', fontWeight: 600, fontSize: 13, color: fg }}>
-                      {insumo.nombre}
-                    </td>
-
-                    <td style={{ padding: '12px 16px', verticalAlign: 'middle', fontSize: 12, color: subtle, maxWidth: 320 }}>
-                      {insumo.descripcion}
-                    </td>
-
-                    <td style={{ padding: '12px 16px', verticalAlign: 'middle', fontWeight: 700, fontSize: 13, color: stockBajo ? DANGER : fg }}>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        {insumo.stock}
-                        {stockBajo && <AlertTriangle size={14} color={DANGER} />}
-                      </span>
-                    </td>
-
-                    <td style={{ padding: '12px 16px', verticalAlign: 'middle' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span style={{
-                          display: 'inline-flex', alignItems: 'center',
-                          background: `${GOLD}1F`, color: GOLD,
-                          fontFamily: 'monospace', fontSize: 11, fontWeight: 700,
-                          padding: '3px 8px', borderRadius: 6
-                        }}>
-                          {insumo.tipoId}
-                        </span>
-                        <span style={{ fontSize: 12, color: subtle, fontWeight: 500 }}>
-                          {insumo.tipoNombre}
-                        </span>
-                      </div>
-                    </td>
-
-                    <td style={{ padding: '12px 16px', verticalAlign: 'middle', textAlign: 'right' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }}>
-                        <button
-                          onClick={() => handleOpenEdit(insumo)}
-                          title="Editar"
-                          style={{
-                            width: 32, height: 32, borderRadius: '50%',
-                            backgroundColor: 'transparent',
-                            border: `1.5px solid ${GOLD}`,
-                            cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            color: fg, transition: 'background-color 0.15s'
-                          }}
-                          onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = `${GOLD}1A`; }}
-                          onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; }}
-                        >
-                          <Pencil size={14} color={fg} />
-                        </button>
-
-                        <button
-                          onClick={() => setDeleteItem(insumo)}
-                          title="Eliminar"
-                          style={{
-                            width: 32, height: 32, borderRadius: '50%',
-                            backgroundColor: 'transparent',
-                            border: `1.5px solid ${GOLD}`,
-                            cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            color: fg, transition: 'background-color 0.15s'
-                          }}
-                          onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = `${GOLD}1A`; }}
-                          onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; }}
-                        >
-                          <Trash2 size={14} color={fg} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      {/* CONTROLES DE PAGINACIÓN */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 16, padding: '0 8px' }}>
-        <span style={{ fontSize: 12, color: subtle, fontFamily: 'Montserrat, sans-serif' }}>
-          Mostrando de {insumosFiltrados.length === 0 ? 0 : indexOfFirstItem + 1} a {Math.min(indexOfLastItem, insumosFiltrados.length)} de {insumosFiltrados.length} registros
-        </span>
-        
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <button 
-            onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
-            disabled={currentPage === 1}
-            style={{
-              padding: '6px 12px', borderRadius: 6, border: `1px solid ${borderNormal}`,
-              background: currentPage === 1 ? (dark ? '#1a1a1a' : '#f5f5f5') : 'transparent',
-              color: currentPage === 1 ? subtle : fg,
-              cursor: currentPage === 1 ? 'not-allowed' : 'pointer',
-              fontFamily: 'Montserrat, sans-serif', fontSize: 13, fontWeight: 600
-            }}
-          >
-            Anterior
-          </button>
-          
-          <span style={{ fontSize: 13, fontWeight: 700, color: fg, fontFamily: 'Montserrat, sans-serif', padding: '0 8px' }}>
-            Página {currentPage} de {totalPages || 1}
-          </span>
-
-          <button 
-            onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
-            disabled={currentPage === totalPages || totalPages === 0}
-            style={{
-              padding: '6px 12px', borderRadius: 6, border: `1px solid ${borderNormal}`,
-              background: (currentPage === totalPages || totalPages === 0) ? (dark ? '#1a1a1a' : '#f5f5f5') : 'transparent',
-              color: (currentPage === totalPages || totalPages === 0) ? subtle : fg,
-              cursor: (currentPage === totalPages || totalPages === 0) ? 'not-allowed' : 'pointer',
-              fontFamily: 'Montserrat, sans-serif', fontSize: 13, fontWeight: 600
-            }}
-          >
-            Siguiente
-          </button>
-        </div>
-      </div>
-
-      {/* MODAL DE CREACIÓN / EDICIÓN */}
-      {isModalOpen && (
-        <div style={{
-          position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.55)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 16
-        }}>
-          <div style={{
-            width: '100%', maxWidth: 500, borderRadius: 16, backgroundColor: cardBg,
-            border: `1px solid ${GOLD}40`, boxShadow: '0 20px 60px rgba(0,0,0,0.2)',
-            display: 'flex', flexDirection: 'column', overflow: 'hidden'
-          }}>
-            <div style={{ height: 2, background: `linear-gradient(to right, ${GOLD}, ${GOLD_LIGHT}, transparent)` }} />
-
-            <div style={{ padding: '16px 24px', borderBottom: `1px solid ${GOLD}25`, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: fg, fontFamily: 'Montserrat, sans-serif' }}>
-                {editingId ? 'Editar Insumo' : 'Nuevo Insumo'}
-              </h3>
-              <button
-                onClick={() => setIsModalOpen(false)}
-                style={{
-                  background: 'transparent', border: 'none', cursor: 'pointer',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center', color: subtle
-                }}
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <form onSubmit={handleSave} style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: 16 }}>
-              
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-                <div>
-                  <label style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: subtle, display: 'block', marginBottom: 6 }}>
-                    ID (Auto)
-                  </label>
-                  <input
-                    type="text"
-                    value={formId}
-                    disabled
-                    style={{
-                      width: '100%', padding: '10px 12px', borderRadius: 8, fontSize: 14,
-                      backgroundColor: dark ? '#222222' : '#EFEFEF', color: subtle, border: `1px solid ${borderNormal}`,
-                      outline: 'none', fontFamily: 'Montserrat, sans-serif', boxSizing: 'border-box', cursor: 'not-allowed'
-                    }}
-                  />
-                </div>
-
-                <div>
-                  <label style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: subtle, display: 'block', marginBottom: 6 }}>
-                    Nombre
-                  </label>
-                  <input
-                    type="text"
-                    value={nombre}
-                    onChange={(e) => setNombre(e.target.value)}
-                    placeholder="Ej: Hilo de coser"
-                    style={{
-                      width: '100%', padding: '10px 12px', borderRadius: 8, fontSize: 14,
-                      backgroundColor: inputBg, color: fg, border: `1px solid ${borderNormal}`,
-                      outline: 'none', fontFamily: 'Montserrat, sans-serif', boxSizing: 'border-box',
-                      transition: 'border-color 0.2s'
-                    }}
-                    onFocus={(e) => { e.target.style.borderColor = GOLD; }}
-                    onBlur={(e) => { e.target.style.borderColor = borderNormal; }}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: subtle, display: 'block', marginBottom: 6 }}>
-                  Descripción
-                </label>
-                <input
-                  type="text"
-                  value={descripcion}
-                  onChange={(e) => setDescripcion(e.target.value)}
-                  placeholder="Descripción del insumo"
-                  style={{
-                    width: '100%', padding: '10px 12px', borderRadius: 8, fontSize: 14,
-                    backgroundColor: inputBg, color: fg, border: `1px solid ${borderNormal}`,
-                    outline: 'none', fontFamily: 'Montserrat, sans-serif', boxSizing: 'border-box',
-                    transition: 'border-color 0.2s'
-                  }}
-                  onFocus={(e) => { e.target.style.borderColor = GOLD; }}
-                  onBlur={(e) => { e.target.style.borderColor = borderNormal; }}
-                />
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-                <div>
-                  <label style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: subtle, display: 'block', marginBottom: 6 }}>
-                    {editingId ? 'Stock actual' : 'Stock Inicial'}
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    step={1}
-                    value={stock}
-                    disabled={!!editingId}
-                    title={editingId ? 'El stock se actualiza con las compras y la producción' : undefined}
-                    onChange={(e) => setStock(e.target.value === '' ? '' : Number(e.target.value))}
-                    placeholder="Ej: 20"
-                    style={{
-                      width: '100%', padding: '10px 12px', borderRadius: 8, fontSize: 14,
-                      backgroundColor: editingId ? (dark ? '#222222' : '#EFEFEF') : inputBg,
-                      color: editingId ? subtle : fg, border: `1px solid ${borderNormal}`,
-                      cursor: editingId ? 'not-allowed' : 'text',
-                      outline: 'none', fontFamily: 'Montserrat, sans-serif', boxSizing: 'border-box',
-                      transition: 'border-color 0.2s'
-                    }}
-                    onFocus={(e) => { e.target.style.borderColor = GOLD; }}
-                    onBlur={(e) => { e.target.style.borderColor = borderNormal; }}
-                  />
-                </div>
-
-                <div>
-                  <label style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: subtle, display: 'block', marginBottom: 6 }}>
-                    Tipo de Insumo
-                  </label>
-                  <select
-                    value={tipoIdSeleccionado}
-                    onChange={(e) => setTipoIdSeleccionado(e.target.value)}
-                    style={{
-                      width: '100%', padding: '10px 12px', borderRadius: 8, fontSize: 14,
-                      backgroundColor: inputBg, color: fg, border: `1px solid ${borderNormal}`,
-                      outline: 'none', fontFamily: 'Montserrat, sans-serif', boxSizing: 'border-box',
-                      cursor: 'pointer'
-                    }}
-                  >
-                    {tiposDisponibles.length === 0 && <option value="">Sin tipos registrados</option>}
-                    {tiposDisponibles.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.id} - {t.nombre}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div style={{ padding: '16px 24px', margin: '-20px -24px -20px', marginTop: 12, borderTop: `1px solid ${GOLD}25`, display: 'flex', justifyContent: 'flex-end', gap: 12, backgroundColor: dark ? '#252525' : '#FAFAFA' }}>
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  style={{
-                    padding: '8px 20px', borderRadius: 8, border: 'none',
-                    background: dark ? '#2A2A2A' : '#E8E8E8', color: fg,
-                    fontWeight: 600, fontSize: 13, cursor: 'pointer', fontFamily: 'Montserrat, sans-serif'
-                  }}
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  style={{
-                    padding: '8px 24px', borderRadius: 8, border: 'none',
-                    background: `linear-gradient(135deg, ${GOLD}, ${GOLD_LIGHT})`, color: '#121212',
-                    fontWeight: 700, fontSize: 13, cursor: 'pointer', fontFamily: 'Montserrat, sans-serif'
-                  }}
-                >
-                  {saving ? 'Guardando...' : 'Guardar'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL DE CONFIRMACIÓN DE ELIMINACIÓN */}
-      {deleteItem && (
-        <div style={{
-          position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.55)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100, padding: 16
-        }}>
-          <div style={{
-            width: '100%', maxWidth: 400, borderRadius: 16, backgroundColor: cardBg,
-            boxShadow: '0 20px 60px rgba(0,0,0,0.3)', overflow: 'hidden', textAlign: 'center', paddingBottom: 24
-          }}>
-            <div style={{ height: 4, background: `linear-gradient(135deg, ${DANGER}, #f56565)` }} />
-
-            <div style={{ padding: '24px 24px 0' }}>
-              <div style={{
-                width: 64, height: 64, borderRadius: '50%', background: DANGER_BG,
-                display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px'
-              }}>
-                <AlertTriangle size={28} color={DANGER} />
-              </div>
-
-              <h3 style={{ fontSize: 18, fontWeight: 800, color: fg, margin: '0 0 8px' }}>
-                ¿Eliminar insumo?
-              </h3>
-              <p style={{ fontSize: 13, color: subtle, margin: '0 0 16px' }}>
-                Esta acción no se puede deshacer.
-              </p>
-
-              <div style={{
-                background: DANGER_BG, border: `1px solid ${DANGER}4D`,
-                borderRadius: 10, padding: '10px 14px', fontSize: 12,
-                color: DANGER_TXT, fontWeight: 600, marginBottom: 20, textAlign: 'left',
-                display: 'flex', alignItems: 'center', gap: 8
-              }}>
-                <AlertTriangle size={14} color={DANGER} style={{ flexShrink: 0 }} />
-                <span>Se eliminará el insumo <strong>{deleteItem.nombre}</strong> permanentemente.</span>
-              </div>
-
-              <div style={{ display: 'flex', gap: 12 }}>
-                <button
-                  onClick={() => setDeleteItem(null)}
-                  style={{
-                    flex: 1, padding: '10px', borderRadius: 10, border: 'none',
-                    background: dark ? '#2A2A2A' : '#E8E8E8', color: fg, fontWeight: 600, fontSize: 13, cursor: 'pointer'
-                  }}
-                >
-                  Cancelar
-                </button>
-                <button
-                  onClick={handleConfirmDelete}
-                  style={{
-                    flex: 1, padding: '10px', borderRadius: 10, border: 'none',
-                    background: DANGER, color: '#FFFFFF', fontWeight: 700, fontSize: 13, cursor: 'pointer'
-                  }}
-                >
-                  Sí, eliminar
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
+  // Campos del formulario: borde rojo con error, verde cuando ya está bien
+  const bordeDe = (c: Campo) => {
+    if (errorVisible(c)) return DANGER;
+    if (tocados[c] && !errores[c]) return SUCCESS;
+    return t.border;
+  };
+  const entrada = (c: Campo, props: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
+    <input {...props} value={form[c]} onChange={(ev) => cambiar(c, ev.target.value)} onBlur={() => salir(c)}
+      style={estiloInput(dark, { border: `1px solid ${bordeDe(c)}`, ...(props.style ?? {}) })} />
+  );
+  // Campo numérico con la unidad al lado (ej. "50 metros")
+  const entradaStock = (c: Campo) => (
+    <div style={{ position: 'relative' }}>
+      {entrada(c, { type: 'number', min: 0, step: 1, inputMode: 'numeric', placeholder: '0', style: { paddingRight: 84 } })}
+      <span style={{ position: 'absolute', right: 12, top: '50%', transform: 'translateY(-50%)', fontSize: 12, fontWeight: 700, color: GOLD, pointerEvents: 'none' }}>
+        {unidadPlural(form.unidad_medida)}
+      </span>
     </div>
   );
-};
+
+  return (
+    <div style={{ backgroundColor: t.bg, color: t.fg, minHeight: '100vh', padding: 24, fontFamily: FONT }}>
+      <ModuleHeader
+        title="Insumos"
+        subtitle="Materiales e insumos disponibles en el taller"
+        search={busqueda}
+        onSearch={setBusqueda}
+        onAdd={abrirNuevo}
+        addLabel="Nuevo insumo"
+        dark={dark}
+        extra={
+          <select value={filtroEstado} onChange={(e) => setFiltroEstado(e.target.value as '' | EstadoInsumo)}
+            style={estiloInput(dark, { width: 160, padding: '8px 10px' })}>
+            <option value="">Todos los estados</option>
+            <option value="Activo">Activo</option>
+            <option value="Inactivo">Inactivo</option>
+          </select>
+        }
+        excel={{ onClick: descargarExcel, cantidad: filtrados.length }}
+      />
+
+      <TableShell headers={['ID', 'Insumo', 'Descripción', 'Tipo', 'Stock', 'Estado', 'Acciones']} dark={dark}>
+        {cargando || visibles.length === 0 ? (
+          <FilaMensaje colSpan={7} dark={dark} cargando={cargando}
+            texto={insumos.length === 0 ? 'Todavía no hay insumos registrados.' : 'No se encontraron insumos con ese filtro.'} />
+        ) : visibles.map((i) => (
+          <tr key={i.id} style={{ borderBottom: `1px solid ${t.border}`, opacity: i.estado === 'Inactivo' ? 0.7 : 1 }}>
+            <td style={celda}><IdBadge id={i.id} /></td>
+            <td style={{ ...celda, fontSize: 13, fontWeight: 700 }}>{i.nombre}</td>
+            <td style={{ ...celda, fontSize: 12, color: t.subtle, maxWidth: 260 }}>{i.descripcion || '—'}</td>
+            <td style={{ ...celda, fontSize: 12 }}>{i.tipo_nombre ?? '—'}</td>
+            <td style={{ ...celda, fontSize: 13, whiteSpace: 'nowrap' }}>
+              <span style={{ fontWeight: 800, color: stockBajo(i) ? DANGER : t.fg }}>{i.stock}</span>{' '}
+              <span style={{ fontSize: 11, color: t.subtle }}>{unidadPlural(i.unidad_medida)}</span>
+              {stockBajo(i) && (
+                <span title={`Stock mínimo: ${i.stock_minimo}`} style={{ marginLeft: 6, verticalAlign: 'middle' }}>
+                  <AlertTriangle size={13} color={DANGER} />
+                </span>
+              )}
+            </td>
+            <td style={celda}>
+              <EstadoSelect estado={i.estado} onCambiar={(nuevo) => setCambioEstado({ insumo: i, nuevo })} />
+            </td>
+            <td style={celda}>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <ActionCircleBtn variant="blue" onClick={() => setDetalle(i)} title="Ver detalle"><Eye size={14} /></ActionCircleBtn>
+                <ActionCircleBtn variant="gold" onClick={() => abrirEditar(i)} title="Editar"><Pencil size={14} /></ActionCircleBtn>
+                <ActionCircleBtn variant="danger" onClick={() => setConfirmEliminar(i)} title="Eliminar"><Trash2 size={14} /></ActionCircleBtn>
+              </div>
+            </td>
+          </tr>
+        ))}
+      </TableShell>
+
+      <Paginacion pagina={pagina} total={totalPaginas} registros={filtrados.length} porPagina={POR_PAGINA} onCambiar={setPagina} dark={dark} />
+
+      {/* ============ CREAR / EDITAR ============ */}
+      {modal && (
+        <Modal title={modal.insumo ? `Editar insumo ${modal.insumo.id}` : 'Nuevo insumo'} icon={<Package size={16} color={GOLD} />}
+          onClose={() => setModal(null)} onSave={guardar} saveLabel={modal.insumo ? 'Guardar cambios' : 'Crear insumo'}
+          saving={guardando} dark={dark}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+            <Field label="Nombre *" dark={dark} error={errorVisible('nombre')}>
+              {entrada('nombre', { maxLength: 100, placeholder: 'Ej. Tela dril azul' })}
+            </Field>
+            <Field label="Tipo de insumo *" dark={dark} error={errorVisible('tipo_id')}>
+              <select value={form.tipo_id} onChange={(e) => cambiar('tipo_id', e.target.value)} onBlur={() => salir('tipo_id')}
+                style={estiloInput(dark, { border: `1px solid ${bordeDe('tipo_id')}` })}>
+                <option value="">Selecciona...</option>
+                {tiposElegibles.map((tp) => (
+                  <option key={tp.id} value={tp.id}>{tp.nombre}{tp.estado === 'Inactivo' ? ' (inactivo)' : ''}</option>
+                ))}
+              </select>
+            </Field>
+          </div>
+
+          <Field label="Descripción" dark={dark} error={errorVisible('descripcion')}>
+            <textarea value={form.descripcion} maxLength={255} rows={2} placeholder="Opcional"
+              onChange={(e) => cambiar('descripcion', e.target.value)} onBlur={() => salir('descripcion')}
+              style={estiloInput(dark, { border: `1px solid ${bordeDe('descripcion')}`, resize: 'vertical' })} />
+          </Field>
+
+          <Field label="Unidad de medida *" dark={dark} error={errorVisible('unidad_medida')}>
+            <div style={{ display: 'flex', gap: 8 }}>
+              {unidades.map((u) => {
+                const sel = form.unidad_medida === u;
+                return (
+                  <button key={u} type="button" onClick={() => cambiar('unidad_medida', u)} style={{
+                    flex: 1, padding: '9px 12px', borderRadius: 8, cursor: 'pointer', fontFamily: FONT, fontSize: 13, fontWeight: 700,
+                    border: `1.5px solid ${sel ? GOLD : t.border}`, background: sel ? `${GOLD}1F` : t.inputBg, color: sel ? GOLD : t.subtle,
+                  }}>
+                    {u === 'Unidad' ? 'Unidades' : u === 'Metro' ? 'Metros' : u}
+                  </button>
+                );
+              })}
+            </div>
+            <div style={{ fontSize: 11, color: t.subtle, marginTop: 4 }}>
+              El stock de este insumo se cuenta en {unidadPlural(form.unidad_medida)}.
+            </div>
+          </Field>
+
+          <div style={{ display: 'grid', gridTemplateColumns: modal.insumo ? '1fr 1fr' : '1fr 1fr 1fr', gap: 16 }}>
+            {!modal.insumo && (
+              <Field label="Stock inicial *" dark={dark} error={errorVisible('stock')}>
+                {entradaStock('stock')}
+              </Field>
+            )}
+            <Field label="Stock mínimo *" dark={dark} error={errorVisible('stock_minimo')}>
+              {entradaStock('stock_minimo')}
+            </Field>
+            <Field label="Stock máximo *" dark={dark} error={errorVisible('stock_maximo')}>
+              {entradaStock('stock_maximo')}
+            </Field>
+          </div>
+          <div style={{ fontSize: 11, color: t.subtle, marginTop: -8 }}>
+            {modal.insumo
+              ? `Stock actual: ${modal.insumo.stock} ${unidadPlural(form.unidad_medida)}. El stock no se edita aquí: lo mueven las compras y la producción.`
+              : 'Cuando el stock llegue al mínimo, el insumo se marca con stock bajo.'}
+          </div>
+        </Modal>
+      )}
+
+      {/* ============ VER DETALLE ============ */}
+      {detalle && (
+        <Modal title={`Insumo ${detalle.id}`} icon={<Eye size={16} color={GOLD} />} onClose={() => setDetalle(null)} dark={dark} maxWidth="560px">
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            {([
+              ['Nombre', detalle.nombre],
+              ['Tipo', detalle.tipo_nombre ?? '—'],
+              ['Descripción', detalle.descripcion || '—'],
+              ['Estado', detalle.estado],
+              ['Stock actual', `${detalle.stock} ${unidadPlural(detalle.unidad_medida)}${stockBajo(detalle) ? ' (stock bajo)' : ''}`],
+              ['Unidad de medida', detalle.unidad_medida],
+              ['Stock mínimo', `${detalle.stock_minimo} ${unidadPlural(detalle.unidad_medida)}`],
+              ['Stock máximo', `${detalle.stock_maximo} ${unidadPlural(detalle.unidad_medida)}`],
+            ] as [string, string][]).map(([label, valor]) => (
+              <div key={label} style={{ background: t.surface, borderRadius: 8, padding: '10px 14px', minWidth: 0 }}>
+                <div style={{ fontSize: 10, letterSpacing: '0.05em', color: t.subtle, marginBottom: 4, textTransform: 'uppercase' }}>{label}</div>
+                <div style={{ fontSize: 13, fontWeight: 600, overflowWrap: 'anywhere' }}>{valor}</div>
+              </div>
+            ))}
+          </div>
+        </Modal>
+      )}
+
+      {/* ============ CONFIRMACIONES ============ */}
+      {cambioEstado && (
+        <ConfirmDialog
+          titulo={cambioEstado.nuevo === 'Inactivo'
+            ? `¿Inactivar el insumo ${cambioEstado.insumo.nombre}?`
+            : `¿Activar el insumo ${cambioEstado.insumo.nombre}?`}
+          mensaje={cambioEstado.nuevo === 'Inactivo'
+            ? 'No se podrá asignar a nuevas tareas de producción mientras esté inactivo. Su stock y su historial se conservan.'
+            : 'Se podrá volver a asignar a las tareas de producción.'}
+          confirmarLabel={cambioEstado.nuevo === 'Inactivo' ? 'Sí, inactivar' : 'Sí, activar'}
+          variante={cambioEstado.nuevo === 'Inactivo' ? 'danger' : 'success'}
+          icono={<Power size={28} color={cambioEstado.nuevo === 'Inactivo' ? DANGER : SUCCESS} />}
+          procesando={procesando}
+          onCancel={() => setCambioEstado(null)}
+          onConfirm={() => ejecutar(() => insumoService.cambiarEstado(cambioEstado.insumo.id, cambioEstado.nuevo),
+            `Insumo ${cambioEstado.nuevo === 'Inactivo' ? 'inactivado' : 'activado'}.`, () => setCambioEstado(null))}
+          dark={dark}
+        />
+      )}
+      {confirmEliminar && (
+        <ConfirmDialog
+          titulo={`¿Eliminar el insumo ${confirmEliminar.nombre}?`}
+          mensaje="Se eliminará de forma permanente. Si ya aparece en compras o en producción no se podrá eliminar: en ese caso inactívalo."
+          confirmarLabel="Sí, eliminar"
+          variante="danger"
+          icono={<Trash2 size={28} color={DANGER} />}
+          procesando={procesando}
+          onCancel={() => setConfirmEliminar(null)}
+          onConfirm={() => ejecutar(() => insumoService.eliminar(confirmEliminar.id), 'Insumo eliminado.', () => setConfirmEliminar(null))}
+          dark={dark}
+        />
+      )}
+    </div>
+  );
+};
