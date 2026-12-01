@@ -152,6 +152,7 @@ export default function App() {
       }}
       userName={usuario?.nombre ?? ''}
       userRole={usuario?.rol ?? usuario?.tipo ?? ''}
+      userId={usuario?.id ?? ''}
       puedeVer={(vista) => puedeVer(usuario, vista)}
     >
       <Toaster position="top-right" richColors />
@@ -197,4 +198,4 @@ export default function App() {
       </>)}
     </MainLayout>
   );
-}
+}

@@ -19,6 +19,10 @@ export const INSUMOS_ESTANDAR = [
 
 export const SEPARADOR = " · ";
 
+/** Límites (el backend exige los mismos): cuántos insumos por remisión y cuánto de cada uno. */
+export const MAX_INSUMOS_POR_REMISION = 20;
+export const MAX_CANTIDAD_INSUMO = 10000;
+
 export const requiereEspecificacion = (unidad: string) => UNIDADES_CON_ESPECIFICACION.includes(unidad);
 
 /** Une el insumo y su especificación en el texto que se guarda. */
@@ -43,6 +47,9 @@ export function problemaInsumo(insumo: string, especificacion: string, cantidad:
     return `Agrega la especificación del insumo «${insumo.trim()}» (color, tamaño, metros...).`;
   if (unirNombre(insumo, especificacion).length > 100) return "El insumo y su especificación pueden tener máximo 100 caracteres.";
   if (!cantidad || cantidad <= 0) return `Ingresa la cantidad de «${insumo.trim()}».`;
+  if (!Number.isInteger(cantidad)) return `La cantidad de «${insumo.trim()}» debe ser un número entero.`;
+  if (cantidad > MAX_CANTIDAD_INSUMO)
+    return `La cantidad de «${insumo.trim()}» puede ser máximo ${MAX_CANTIDAD_INSUMO.toLocaleString('es-CO')}.`;
   return null;
 }
 

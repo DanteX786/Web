@@ -44,6 +44,7 @@ from app.presentation.api.remision_router import router as remision_router
 from app.presentation.api.insumo_enviado_router import router as insumo_enviado_router
 from app.presentation.api.entrega_router import router as entrega_router
 from app.presentation.api.dashboard_router import router as dashboard_router
+from app.presentation.api.notificacion_router import router as notificacion_router
 from app.infrastructure.storage.local_storage import CARPETA_UPLOADS, URL_UPLOADS
 
 app = FastAPI(title="Eslabón API", version="1.0.0")
@@ -172,6 +173,8 @@ app.include_router(insumo_enviado_router, dependencies=_p(
     solo_personal=False))
 app.include_router(entrega_router, dependencies=_p([P_ENTREGAS], [P_ENTREGAS]))
 app.include_router(dashboard_router, dependencies=_p([P_DASHBOARD], [P_DASHBOARD]))
+# Campanita: cada usuario con sesión ve solo los avisos de lo que sus permisos le dejan ver
+app.include_router(notificacion_router)
 
 # ---------- Archivos subidos (fichas técnicas, remisiones firmadas, comprobantes) ----------
 # Se sirven en http://localhost:8000/uploads/...

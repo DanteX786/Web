@@ -6,12 +6,20 @@ import {
   Factory, Scissors, Wrench, Users, FileText,
   SlidersHorizontal, Key, Truck, ShoppingBag, ClipboardList,
   ChevronDown, ChevronUp, ChevronLeft, ChevronRight,
-  Sun, Moon, Bell, LogOut, User, Send, UserCheck, ListChecks, CalendarCheck, UsersRound
+  Sun, Moon, Bell, LogOut, User, Send, UserCheck, ListChecks, CalendarCheck, UsersRound,
+  CheckCheck, AlertTriangle
 } from "lucide-react";
 
 import logo_blanco from '../../../public/images/logo blanco.png';
 import logo_negro from '../../../public/images/logo negro.png';
 import { Footer } from './Footer';
+import {
+  notificacionService, obtenerLeidas, estaLeida, marcarLeida, marcarTodasLeidas, haceCuanto,
+  type Notificacion
+} from '../services/notificacionService';
+
+/** Cada cuánto se buscan notificaciones nuevas (también al volver a la pestaña). */
+const MS_NOTIFICACIONES = 30000;
 
 interface MainLayoutProps {
   children: React.ReactNode;
@@ -22,6 +30,8 @@ interface MainLayoutProps {
   onLogout?: () => void;
   userName?: string;
   userRole?: string;
+  /** Id del usuario con sesión: separa las notificaciones leídas de cada usuario. */
+  userId?: string;
   /** Decide qué opciones del menú se muestran según los permisos del usuario. */
   puedeVer?: (vista: string) => boolean;
 }
@@ -35,6 +45,7 @@ export default function MainLayout({
   onLogout,
   userName = "Juan Valle",
   userRole = "Administrador",
+  userId = "",
   puedeVer = () => true
 }: MainLayoutProps) {
   const [collapsed, setCollapsed] = useState<boolean>(false);
@@ -43,6 +54,7 @@ export default function MainLayout({
   // Estado inicial de los menús (todos cerrados por defecto)
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
     configuracion: false,
+    usuarios: false,
     ventas: false,
     compras: false,
     produccion: false
@@ -54,6 +66,41 @@ export default function MainLayout({
   const [tooltipY, setTooltipY] = useState<number>(0);
 
   const notifRef = useRef<HTMLDivElement>(null);
+
+  // ---------- NOTIFICACIONES (campanita) ----------
+  const [notificaciones, setNotificaciones] = useState<Notificacion[]>([]);
+  const [leidas, setLeidas] = useState(() => obtenerLeidas(userId));
+  const [errorNotif, setErrorNotif] = useState(false);
+
+  useEffect(() => { setLeidas(obtenerLeidas(userId)); }, [userId]);
+
+  useEffect(() => {
+    let activo = true;
+    const cargar = () => {
+      if (document.visibilityState !== 'visible') return;
+      notificacionService.listar()
+        .then((lista) => { if (activo) { setNotificaciones(lista); setErrorNotif(false); } })
+        .catch(() => { if (activo) setErrorNotif(true); });
+    };
+    cargar();
+    const intervalo = window.setInterval(cargar, MS_NOTIFICACIONES);
+    window.addEventListener('focus', cargar);
+    document.addEventListener('visibilitychange', cargar);
+    return () => {
+      activo = false;
+      window.clearInterval(intervalo);
+      window.removeEventListener('focus', cargar);
+      document.removeEventListener('visibilitychange', cargar);
+    };
+  }, [userId]);
+
+  const sinLeer = notificaciones.filter((n) => !estaLeida(n, leidas)).length;
+
+  const abrirNotificacion = (n: Notificacion) => {
+    setLeidas(marcarLeida(userId, leidas, n.id));
+    if (puedeVer(n.vista)) setCurrentView(n.vista);
+    setNotifOpen(false);
+  };
   const profileRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -74,6 +121,8 @@ export default function MainLayout({
   const DANGER = "#DC3545";
   const SUCCESS = "#28A745";
   const INFO = "#4A90E2";
+  const WARNING = "#F0AD4E";
+  const COLOR_NIVEL: Record<string, string> = { info: INFO, success: SUCCESS, danger: DANGER, warning: WARNING, gold: GOLD };
 
   const sidebarBg = dark ? "#1A1A1A" : "#FFFFFF";
   const headerBg = dark ? "rgba(18,18,18,0.85)" : "rgba(255,255,255,0.85)";
@@ -219,6 +268,12 @@ export default function MainLayout({
         .custom-scrollbar:hover::-webkit-scrollbar-thumb {
           background-color: ${GOLD};
         }
+        /* Cada vista trae minHeight: 100vh, pero aquí ya está debajo del encabezado y encima
+           del pie de página: eso sumaba más alto que la pantalla y salía un scroll vacío.
+           Dentro del layout la vista solo ocupa lo que tenga (registros, paginación, etc.). */
+        .eslabon-contenido > * {
+          min-height: 0 !important;
+        }
       `}</style>
 
       <aside className="custom-scrollbar" style={{
@@ -275,9 +330,8 @@ export default function MainLayout({
           {/* PROCESO DE MEDICIÓN Y DESEMPEÑO */}
           {renderNavBtn("dashboard", "Dashboard", LayoutDashboard)}
 
-          {/* PROCESO DE VENTAS (incluye Clientes) */}
+          {/* PROCESO DE VENTAS */}
           {renderAccordionGroup("ventas", "Ventas", ShoppingCart, [
-            { id: "clientes", label: "Clientes", icon: User },
             { id: "remisiones", label: "Remisiones", icon: FileText },
             { id: "remisionEntrega", label: "Remisiones de Entrega", icon: Truck }
           ])}
@@ -291,21 +345,26 @@ export default function MainLayout({
             { id: "insumosEnviados", label: "Insumos Enviados", icon: Send }
           ])}
 
-          {/* PROCESO DE PRODUCCIÓN (incluye Empleados y los Parámetros) */}
+          {/* PROCESO DE PRODUCCIÓN (incluye los Parámetros) */}
           {renderAccordionGroup("produccion", "Producción", Factory, [
             { id: "produccion", label: "Producciones en curso", icon: Factory },
             { id: "registroDiario", label: "Registro Diario", icon: ClipboardList },
             { id: "registroDiarioEmpleado", label: "Registro Empleado", icon: UserCheck },
             { id: "asistencia", label: "Asistencia", icon: CalendarCheck },
-            { id: "empleados", label: "Empleados", icon: Users },
             { id: "tiposMaquinaria", label: "Máquinas", icon: Wrench, seccion: "Parámetros" },
             { id: "procesos", label: "Procesos", icon: ListChecks, seccion: "Parámetros" },
             { id: "catalogoPiezas", label: "Tipos de Pieza", icon: Scissors, seccion: "Parámetros" }
           ])}
 
+          {/* PROCESO DE USUARIOS (módulo propio: listado maestro, empleados y clientes) */}
+          {renderAccordionGroup("usuarios", "Usuarios", UsersRound, [
+            { id: "usuarios", label: "Usuarios", icon: UsersRound },
+            { id: "empleados", label: "Empleados", icon: Users },
+            { id: "clientes", label: "Clientes", icon: User }
+          ])}
+
           {/* PROCESO DE CONFIGURACIÓN (al final) */}
           {renderAccordionGroup("configuracion", "Configuración", SlidersHorizontal, [
-            { id: "usuarios", label: "Usuarios", icon: UsersRound },
             { id: "roles", label: "Roles y Permisos", icon: Key }
           ])}
 
@@ -357,41 +416,87 @@ export default function MainLayout({
                   cursor: 'pointer', position: 'relative'
                 }}
               >
-                <Bell size={16} color={subtle} />
-                <span style={{
-                  position: 'absolute', top: 2, right: 2, width: 16, height: 16,
-                  borderRadius: '50%', background: DANGER, color: '#FFFFFF',
-                  fontSize: 9, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center'
-                }}>
-                  3
-                </span>
+                <Bell size={16} color={sinLeer > 0 ? GOLD : subtle} />
+                {sinLeer > 0 && (
+                  <span style={{
+                    position: 'absolute', top: -2, right: -2, minWidth: 16, height: 16, padding: '0 4px',
+                    borderRadius: 99, background: DANGER, color: '#FFFFFF', boxSizing: 'border-box',
+                    fontSize: 9, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center'
+                  }}>
+                    {sinLeer > 9 ? '9+' : sinLeer}
+                  </span>
+                )}
               </button>
 
               {notifOpen && (
                 <div style={{
-                  position: 'absolute', top: 48, right: 0, width: 320,
+                  position: 'absolute', top: 48, right: 0, width: 360,
                   background: cardBg, border: `1px solid ${GOLD}30`, borderRadius: 14,
                   boxShadow: '0 8px 32px rgba(0,0,0,0.15)', zIndex: 100, overflow: 'hidden'
                 }}>
-                  <div style={{ padding: '14px 16px', borderBottom: `1px solid ${borderCol}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontSize: 14, fontWeight: 700, color: fg }}>Notificaciones</span>
-                    <span style={{ fontSize: 11, fontWeight: 700, color: GOLD, background: `${GOLD}15`, padding: '2px 8px', borderRadius: 99 }}>3 nuevas</span>
+                  <div style={{ padding: '14px 16px', borderBottom: `1px solid ${borderCol}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span style={{ fontSize: 14, fontWeight: 700, color: fg }}>Notificaciones</span>
+                      {sinLeer > 0 && (
+                        <span style={{ fontSize: 11, fontWeight: 700, color: GOLD, background: `${GOLD}15`, padding: '2px 8px', borderRadius: 99 }}>
+                          {sinLeer} {sinLeer === 1 ? 'nueva' : 'nuevas'}
+                        </span>
+                      )}
+                    </div>
+                    {sinLeer > 0 && (
+                      <button
+                        onClick={() => setLeidas(marcarTodasLeidas(userId, leidas, notificaciones))}
+                        style={{
+                          display: 'flex', alignItems: 'center', gap: 4, background: 'transparent', border: 'none',
+                          color: subtle, fontSize: 11, fontWeight: 600, cursor: 'pointer', padding: 4, borderRadius: 6,
+                          fontFamily: 'Montserrat, sans-serif'
+                        }}
+                        onMouseEnter={(e) => e.currentTarget.style.color = GOLD}
+                        onMouseLeave={(e) => e.currentTarget.style.color = subtle}
+                      >
+                        <CheckCheck size={14} /> Marcar como leídas
+                      </button>
+                    )}
                   </div>
-                  <div style={{ display: 'flex', flexDirection: 'column' }}>
-                    {[
-                      { title: 'Nueva orden asignada', sub: 'Se creó la orden ORD-005', time: 'Hace 5m', type: INFO },
-                      { title: 'Insumo con stock bajo', sub: 'Hilo blanco por debajo del mínimo', time: 'Hace 1h', type: DANGER },
-                      { title: 'Producción finalizada', sub: 'Lote de camisas completado con éxito', time: 'Hace 3h', type: SUCCESS },
-                    ].map((n, i) => (
-                      <div key={i} style={{ padding: '12px 16px', borderBottom: i < 2 ? `1px solid ${borderCol}` : 'none', display: 'flex', gap: 12, alignItems: 'flex-start' }}>
-                        <div style={{ width: 32, height: 32, borderRadius: '50%', background: `${n.type}15`, color: n.type, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, fontWeight: 700, fontSize: 12 }}>●</div>
-                        <div style={{ flex: 1 }}>
-                          <div style={{ fontSize: 13, fontWeight: 600, color: fg }}>{n.title}</div>
-                          <div style={{ fontSize: 11, color: subtle, marginTop: 2 }}>{n.sub}</div>
-                        </div>
-                        <span style={{ fontSize: 10, color: subtle }}>{n.time}</span>
+
+                  <div className="custom-scrollbar" style={{ display: 'flex', flexDirection: 'column', maxHeight: 380, overflowY: 'auto' }}>
+                    {notificaciones.length === 0 && (
+                      <div style={{ padding: '28px 16px', textAlign: 'center', color: subtle, fontSize: 12 }}>
+                        <Bell size={22} color={`${GOLD}80`} style={{ marginBottom: 6 }} />
+                        <div>{errorNotif ? 'No se pudieron cargar las notificaciones.' : 'No tienes notificaciones.'}</div>
                       </div>
-                    ))}
+                    )}
+                    {notificaciones.map((n, i) => {
+                      const color = COLOR_NIVEL[n.nivel] ?? INFO;
+                      const leida = estaLeida(n, leidas);
+                      const Icono = n.tipo === 'stock' ? AlertTriangle : n.tipo === 'entrega' ? Truck : n.tipo === 'produccion' ? Factory : FileText;
+                      return (
+                        <button
+                          key={n.id}
+                          onClick={() => abrirNotificacion(n)}
+                          style={{
+                            padding: '12px 16px', border: 'none', textAlign: 'left', width: '100%', cursor: 'pointer',
+                            borderBottom: i < notificaciones.length - 1 ? `1px solid ${borderCol}` : 'none',
+                            display: 'flex', gap: 12, alignItems: 'flex-start', fontFamily: 'Montserrat, sans-serif',
+                            background: leida ? 'transparent' : `${GOLD}0A`, transition: 'background 0.15s ease'
+                          }}
+                          onMouseEnter={(e) => e.currentTarget.style.background = `${GOLD}15`}
+                          onMouseLeave={(e) => e.currentTarget.style.background = leida ? 'transparent' : `${GOLD}0A`}
+                        >
+                          <div style={{ width: 32, height: 32, borderRadius: '50%', background: `${color}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                            <Icono size={15} color={color} />
+                          </div>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ fontSize: 13, fontWeight: leida ? 600 : 700, color: fg }}>{n.titulo}</div>
+                            <div style={{ fontSize: 11, color: subtle, marginTop: 2, lineHeight: 1.4 }}>{n.detalle}</div>
+                          </div>
+                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6, flexShrink: 0 }}>
+                            <span style={{ fontSize: 10, color: subtle, whiteSpace: 'nowrap' }}>{haceCuanto(n.fecha)}</span>
+                            {!leida && <span style={{ width: 8, height: 8, borderRadius: '50%', background: GOLD }} />}
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -477,7 +582,7 @@ export default function MainLayout({
           </div>
         </header>
 
-        <main className="custom-scrollbar" style={{ flex: 1, padding: 24, overflowY: 'auto' }}>
+        <main className="eslabon-contenido" style={{ flex: 1, padding: 24 }}>
           {children}
         </main>
 
