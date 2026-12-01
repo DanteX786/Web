@@ -20,7 +20,7 @@ import { puedeVer } from '../../auth/utils/permisos';
 import { ConfirmDialog, Modal as ModalUi, ModuleHeader, fechaHora } from '../../produccion/components/ui';
 import { entregaService } from '../services/entregaService';
 import {
-  UNIDADES_INSUMO, cargarSugerenciasInsumos, problemaInsumo, requiereEspecificacion, separarNombre, unirNombre,
+  UNIDADES_INSUMO, cargarSugerenciasInsumos, requiereEspecificacion, MAX_INSUMOS_POR_REMISION, MAX_CANTIDAD_INSUMO, separarNombre, unirNombre,
 } from '../../compras/utils/insumosEnviados';
 
 // ==========================================
@@ -229,7 +229,89 @@ export const RemisionesView: React.FC<RemisionProps> = ({ dark = false, rolInici
   // El total lo vuelve a calcular la base de datos; aquí solo se muestra
   const totalPrendas = detalles.reduce((s, d) => s + (Number(d.cantidad) || 0), 0);
 
+  // ---------- Validaciones en tiempo real ----------
+  // Cada campo se revisa mientras se escribe: apenas se toca, si algo está mal se marca en rojo
+  // con el motivo debajo. Al pulsar "Enviar" se marcan de una vez todos los que falten.
+  const [tocados, setTocados] = useState<Record<string, boolean>>({});
+  const [intentoEnviar, setIntentoEnviar] = useState(false);
+  const [errorFicha, setErrorFicha] = useState<string | null>(null);
+  const tocar = (campo: string) => setTocados(prev => (prev[campo] ? prev : { ...prev, [campo]: true }));
+  const limpiarValidaciones = () => { setTocados({}); setIntentoEnviar(false); setErrorFicha(null); };
+
+  const errores = useMemo(() => {
+    const e: Record<string, string> = {};
+
+    // Información general
+    if (!nit) e.cliente = 'Seleccione el cliente de la remisión.';
+    const costo = Number(costoPrenda);
+    if (costoPrenda === '') e.costo = 'Ingrese el costo por prenda.';
+    else if (!Number.isFinite(costo) || costo <= 0) e.costo = 'El costo debe ser mayor a 0.';
+    else if (costo >= 100000000) e.costo = 'El costo máximo es $99.999.999.';
+    else if (Math.abs(Math.round(costo * 100) - costo * 100) > 1e-6) e.costo = 'Use máximo 2 decimales.';
+    if (!fechaRecibo) e.fechaRecibo = 'Ingrese la fecha de creación.';
+    else if (!remisionEnEdicion && fechaRecibo > hoy()) e.fechaRecibo = 'La fecha de creación no puede ser futura.';
+    if (!fechaEntrega) e.fechaEntrega = 'Ingrese la fecha de entrega esperada.';
+    else if (fechaRecibo && fechaEntrega < fechaRecibo) e.fechaEntrega = 'Debe ser igual o posterior a la fecha de creación.';
+    if (errorFicha) e.ficha = errorFicha;
+    else if (!fichaTecnica && !nombreArchivoFicha) e.ficha = 'La ficha técnica es obligatoria (PDF o imagen, máx. 5 MB).';
+
+    // Detalle de prendas
+    const clave = (d: DetallePieza) => `${d.nombre.trim().toLowerCase()}|${d.talla.toLowerCase()}`;
+    const repetidas: Record<string, number> = {};
+    detalles.forEach(d => { if (d.nombre.trim()) repetidas[clave(d)] = (repetidas[clave(d)] ?? 0) + 1; });
+    detalles.forEach((d, i) => {
+      const nombre = d.nombre.trim();
+      if (!nombre) e[`det-${i}-nombre`] = 'Escriba el nombre de la prenda.';
+      else if (nombre.length < 2) e[`det-${i}-nombre`] = 'Mínimo 2 caracteres.';
+      else if (!/[a-záéíóúüñ]/i.test(nombre)) e[`det-${i}-nombre`] = 'El nombre debe tener letras.';
+      else if (repetidas[clave(d)] > 1) e[`det-${i}-talla`] = `«${nombre}» talla ${d.talla} está repetida: sume las cantidades en una sola línea.`;
+      const cantidad = Number(d.cantidad);
+      if (!cantidad) e[`det-${i}-cantidad`] = 'Ingrese la cantidad.';
+      else if (!Number.isInteger(cantidad) || cantidad <= 0) e[`det-${i}-cantidad`] = 'Debe ser un número entero mayor a 0.';
+      else if (cantidad > 100000) e[`det-${i}-cantidad`] = 'Máximo 100.000 prendas por línea.';
+    });
+
+    // Insumos enviados (solo si se habilitaron)
+    if (habilitarInsumos) {
+      if (insumosEnviados.length === 0) e.insumos = 'Agregue al menos un insumo o desactive esta opción.';
+      else if (insumosEnviados.length > MAX_INSUMOS_POR_REMISION) e.insumos = `Máximo ${MAX_INSUMOS_POR_REMISION} insumos por remisión.`;
+      insumosEnviados.forEach((ins, i) => {
+        const nombre = ins.nombre.trim();
+        if (!nombre) e[`ins-${i}-nombre`] = 'Escriba o elija el insumo.';
+        else if (!/[a-záéíóúüñ]/i.test(nombre)) e[`ins-${i}-nombre`] = 'El insumo debe tener letras.';
+        if (requiereEspecificacion(ins.unidad) && !ins.especificacion.trim())
+          e[`ins-${i}-espec`] = `Obligatoria cuando la unidad es ${ins.unidad} (color, tamaño...).`;
+        else if (unirNombre(ins.nombre, ins.especificacion).length > 100)
+          e[`ins-${i}-espec`] = 'Insumo y especificación: máximo 100 caracteres en total.';
+        const cantidad = Number(ins.cantidad);
+        if (!cantidad) e[`ins-${i}-cantidad`] = 'Ingrese la cantidad.';
+        else if (!Number.isInteger(cantidad) || cantidad <= 0) e[`ins-${i}-cantidad`] = 'Entero mayor a 0.';
+        else if (cantidad > MAX_CANTIDAD_INSUMO) e[`ins-${i}-cantidad`] = `Máximo ${MAX_CANTIDAD_INSUMO.toLocaleString('es-CO')} por insumo.`;
+      });
+    }
+    return e;
+  }, [nit, costoPrenda, fechaRecibo, fechaEntrega, fichaTecnica, nombreArchivoFicha, errorFicha,
+      detalles, habilitarInsumos, insumosEnviados, remisionEnEdicion]);
+
+  /** Error del campo, solo si ya se tocó o si ya se intentó enviar. */
+  const errorDe = (campo: string) => (intentoEnviar || tocados[campo] ? errores[campo] : undefined);
+  /** Estilo del campo: borde rojo si tiene error. */
+  const conError = (estilo: React.CSSProperties, ...campos: string[]): React.CSSProperties =>
+    campos.some(c => errorDe(c)) ? { ...estilo, border: `1px solid ${DANGER}`, boxShadow: `0 0 0 3px ${DANGER}22` } : estilo;
+  /** Mensaje en rojo debajo del campo. */
+  const mensajeDe = (...campos: string[]) => {
+    const mensaje = campos.map(c => errorDe(c)).find(Boolean);
+    return mensaje ? (
+      <div role="alert" style={{ color: DANGER, fontSize: 11, fontWeight: 600, marginTop: 5, display: 'flex', alignItems: 'flex-start', gap: 4, lineHeight: 1.35 }}>
+        <AlertTriangle size={12} style={{ flexShrink: 0, marginTop: 1 }} /> <span>{mensaje}</span>
+      </div>
+    ) : null;
+  };
+  /** Marca para ubicar el primer campo con error al enviar. */
+  const marca = (...campos: string[]) => ({ 'data-error': campos.some(c => errorDe(c)) ? 'true' : undefined });
+
   const resetForm = () => {
+    limpiarValidaciones();
     setRemisionEnEdicion(null);
     setFechaEntrega('');
     setCostoPrenda('');
@@ -248,6 +330,7 @@ export const RemisionesView: React.FC<RemisionProps> = ({ dark = false, rolInici
   };
 
   const handleEditarRemision = (remision: Remision) => {
+    limpiarValidaciones();
     setRemisionEnEdicion(remision.id_remision);
     setNit(remision.nit_cliente);
     setFechaRecibo(remision.fecha_recibo);
@@ -265,41 +348,33 @@ export const RemisionesView: React.FC<RemisionProps> = ({ dark = false, rolInici
   };
 
   const seleccionarFicha = (archivo: File | null) => {
+    tocar('ficha');
     if (archivo) {
       const error = errorArchivo(archivo);
-      if (error) { toast.error(error); return; }
+      setErrorFicha(error ? `${archivo.name}: ${error}` : null);
+      if (error) { setFichaTecnica(null); return; }
+    } else {
+      setErrorFicha(null);
     }
     setFichaTecnica(archivo);
   };
 
   const handleSaveRemision = async () => {
-    if (!nit) {
-      toast.error('Seleccione el cliente de la remisión.');
-      return;
-    }
-    if (!fichaTecnica && !nombreArchivoFicha) {
-      toast.error('La Ficha Técnica es un documento obligatorio.');
-      return;
-    }
-    if (!fechaEntrega || costoPrenda === '' || Number(costoPrenda) < 0 || detalles.some(d => !d.nombre.trim() || d.cantidad <= 0)) {
-      toast.error('Por favor completa todos los campos obligatorios del detalle.');
-      return;
-    }
-    if (fechaEntrega < fechaRecibo) {
-      toast.error('La fecha de entrega no puede ser anterior a la fecha de creación.');
-      return;
-    }
-    const claves = detalles.map(d => `${d.nombre.trim().toLowerCase()}|${d.talla.toLowerCase()}`);
-    if (new Set(claves).size !== claves.length) {
-      toast.error('Hay prendas repetidas con la misma talla. Sume las cantidades en una sola línea.');
+    // Si algo está mal no se envía: se marcan en rojo todos los campos y se lleva al primero
+    const pendientes = Object.keys(errores).length;
+    if (pendientes > 0) {
+      setIntentoEnviar(true);
+      toast.error(pendientes === 1
+        ? 'Hay 1 campo por corregir. Está marcado en rojo.'
+        : `Hay ${pendientes} campos por corregir. Están marcados en rojo.`);
+      window.setTimeout(() => {
+        const primero = document.querySelector<HTMLElement>('[data-error="true"]');
+        primero?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (primero && 'focus' in primero) primero.focus({ preventScroll: true });
+      }, 60);
       return;
     }
     const insumos = habilitarInsumos ? insumosEnviados : [];
-    const problemaIns = insumos.map(i => problemaInsumo(i.nombre, i.especificacion, Number(i.cantidad), i.unidad)).find(Boolean);
-    if (problemaIns) {
-      toast.error(problemaIns);
-      return;
-    }
 
     const datos = {
       ficha_tecnica_nombre: fichaTecnica ? fichaTecnica.name : nombreArchivoFicha,
@@ -458,11 +533,13 @@ export const RemisionesView: React.FC<RemisionProps> = ({ dark = false, rolInici
 
   const [currentPage, setCurrentPage] = useState(1);
   useEffect(() => { setCurrentPage(1); }, [busqueda, rolActivo, nitSesion]);
-  const itemsPerPage = 5;
+  const itemsPerPage = 8;
   const indexOfLastItem = currentPage * itemsPerPage;
   const indexOfFirstItem = indexOfLastItem - itemsPerPage;
   const currentItems = remisionesFiltradas.slice(indexOfFirstItem, indexOfLastItem);
   const totalPages = Math.ceil(remisionesFiltradas.length / itemsPerPage);
+  // Si se borran registros y la página actual queda vacía, vuelve a la última que tenga datos
+  useEffect(() => { if (currentPage > Math.max(totalPages, 1)) setCurrentPage(Math.max(totalPages, 1)); }, [totalPages, currentPage]);
 
   const inputEstilo: React.CSSProperties = { width: '100%', padding: '10px 14px', borderRadius: 8, fontSize: 13, backgroundColor: inputBg, color: fg, border: `1px solid ${borderNormal}`, outline: 'none', boxSizing: 'border-box' };
 
@@ -545,6 +622,8 @@ export const RemisionesView: React.FC<RemisionProps> = ({ dark = false, rolInici
         </div>
 
         {/* CONTROLES DE PAGINACIÓN */}
+        {/* La paginación solo aparece cuando hay más registros de los que caben en una página (8) */}
+        {totalPages > 1 && (
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 16, padding: '0 8px' }}>
           <span style={{ fontSize: 12, color: subtle, fontFamily: 'Montserrat, sans-serif' }}>
             Mostrando de {remisionesFiltradas.length === 0 ? 0 : indexOfFirstItem + 1} a {Math.min(indexOfLastItem, remisionesFiltradas.length)} de {remisionesFiltradas.length} registros
@@ -584,6 +663,7 @@ export const RemisionesView: React.FC<RemisionProps> = ({ dark = false, rolInici
             </button>
           </div>
         </div>
+        )}
 
         {/* MODAL DE CONFIRMACIÓN DE ELIMINACIÓN */}
         {idParaEliminar && (
@@ -805,25 +885,29 @@ export const RemisionesView: React.FC<RemisionProps> = ({ dark = false, rolInici
               <div>
                 <label style={{ fontSize: 11, fontWeight: 700, color: subtle, display: 'block', marginBottom: 6 }}>CLIENTE</label>
                 {rolActivo === 'ADMIN' && !remisionEnEdicion ? (
-                  <select value={nit} onChange={(e) => setNit(e.target.value)} style={inputEstilo}>
+                  <select value={nit} {...marca('cliente')} onChange={(e) => { setNit(e.target.value); tocar('cliente'); }} onBlur={() => tocar('cliente')} style={conError(inputEstilo, 'cliente')}>
                     <option value="">Seleccione...</option>
                     {clientes.map(c => <option key={c.nit} value={c.nit}>{c.nombre} ({c.nit})</option>)}
                   </select>
                 ) : (
                   <input type="text" value={clientes.find(c => c.nit === nit)?.nombre ? `${clientes.find(c => c.nit === nit)?.nombre} (${nit})` : nit} disabled style={{ ...inputEstilo, color: subtle }} />
                 )}
+                {mensajeDe('cliente')}
               </div>
               <div>
                 <label style={{ fontSize: 11, fontWeight: 700, color: subtle, display: 'block', marginBottom: 6 }}>COSTO POR PRENDA PACTADO ($)</label>
-                <input type="number" min={0} value={costoPrenda} onChange={(e) => setCostoPrenda(e.target.value === '' ? '' : Number(e.target.value))} style={inputEstilo} placeholder="Ej. 13400" />
+                <input type="number" min={1} step="any" value={costoPrenda} {...marca('costo')} onChange={(e) => { setCostoPrenda(e.target.value === '' ? '' : Number(e.target.value)); tocar('costo'); }} onBlur={() => tocar('costo')} style={conError(inputEstilo, 'costo')} placeholder="Ej. 13400" />
+                {mensajeDe('costo')}
               </div>
               <div>
                 <label style={{ fontSize: 11, fontWeight: 700, color: subtle, display: 'block', marginBottom: 6 }}>FECHA DE CREACIÓN</label>
-                <input type="date" value={fechaRecibo} onChange={(e) => setFechaRecibo(e.target.value)} disabled={rolActivo === 'CLIENTE'} style={{ ...inputEstilo, color: rolActivo === 'CLIENTE' ? subtle : fg, opacity: rolActivo === 'CLIENTE' ? 0.7 : 1 }} />
+                <input type="date" value={fechaRecibo} max={remisionEnEdicion ? undefined : hoy()} {...marca('fechaRecibo')} onChange={(e) => { setFechaRecibo(e.target.value); tocar('fechaRecibo'); }} onBlur={() => tocar('fechaRecibo')} disabled={rolActivo === 'CLIENTE'} style={conError({ ...inputEstilo, color: rolActivo === 'CLIENTE' ? subtle : fg, opacity: rolActivo === 'CLIENTE' ? 0.7 : 1 }, 'fechaRecibo')} />
+                {mensajeDe('fechaRecibo')}
               </div>
               <div>
                 <label style={{ fontSize: 11, fontWeight: 700, color: subtle, display: 'block', marginBottom: 6 }}>FECHA DE ENTREGA ESPERADA</label>
-                <input type="date" value={fechaEntrega} min={fechaRecibo} onChange={(e) => setFechaEntrega(e.target.value)} style={inputEstilo} />
+                <input type="date" value={fechaEntrega} min={fechaRecibo} {...marca('fechaEntrega')} onChange={(e) => { setFechaEntrega(e.target.value); tocar('fechaEntrega'); }} onBlur={() => tocar('fechaEntrega')} style={conError(inputEstilo, 'fechaEntrega')} />
+                {mensajeDe('fechaEntrega')}
               </div>
 
               {/* FICHA TÉCNICA OBLIGATORIA */}
@@ -831,7 +915,7 @@ export const RemisionesView: React.FC<RemisionProps> = ({ dark = false, rolInici
                 <label style={{ fontSize: 11, fontWeight: 700, color: subtle, display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
                   FICHA TÉCNICA <span style={{ color: DANGER, fontSize: 14 }}>*</span>
                 </label>
-                <div style={{ border: `2px dashed ${GOLD}60`, borderRadius: 10, padding: 20, textAlign: 'center', backgroundColor: `${GOLD}0A`, cursor: 'pointer' }}>
+                <div {...marca('ficha')} tabIndex={-1} style={{ border: `2px dashed ${errorDe('ficha') ? DANGER : `${GOLD}60`}`, borderRadius: 10, padding: 20, textAlign: 'center', backgroundColor: errorDe('ficha') ? `${DANGER}0A` : `${GOLD}0A`, cursor: 'pointer', outline: 'none' }}>
                   <input type="file" onChange={(e) => seleccionarFicha(e.target.files?.[0] || null)} style={{ display: 'none' }} id="ficha-upload" accept={ACEPTA_ARCHIVOS} />
                   <label htmlFor="ficha-upload" style={{ cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
                     <UploadCloud size={24} color={GOLD} />
@@ -840,9 +924,10 @@ export const RemisionesView: React.FC<RemisionProps> = ({ dark = false, rolInici
                     </span>
                   </label>
                   {fichaTecnica && (
-                    <button onClick={() => setFichaTecnica(null)} style={{ marginTop: 8, background: 'none', border: 'none', color: DANGER, fontSize: 11, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}><X size={12} /> Quitar archivo</button>
+                    <button onClick={() => seleccionarFicha(null)} style={{ marginTop: 8, background: 'none', border: 'none', color: DANGER, fontSize: 11, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}><X size={12} /> Quitar archivo</button>
                   )}
                 </div>
+                {mensajeDe('ficha')}
               </div>
             </div>
           </div>
@@ -853,7 +938,7 @@ export const RemisionesView: React.FC<RemisionProps> = ({ dark = false, rolInici
                 <h3 style={{ fontSize: 16, fontWeight: 700, margin: '0 0 4px', display: 'flex', alignItems: 'center', gap: 8 }}><Box size={18} color={INFO} /> Habilitar insumos enviados</h3>
                 <p style={{ fontSize: 11, color: subtle, margin: 0 }}>¿Se enviarán insumos propios para esta producción?</p>
               </div>
-              <button onClick={() => { setHabilitarInsumos(!habilitarInsumos); if (habilitarInsumos) setInsumosEnviados([]); }} style={{ background: 'none', border: 'none', cursor: 'pointer' }}>
+              <button onClick={() => { setHabilitarInsumos(!habilitarInsumos); if (habilitarInsumos) setInsumosEnviados([]); tocar('insumos'); }} style={{ background: 'none', border: 'none', cursor: 'pointer' }}>
                 {habilitarInsumos ? <ToggleRight size={36} color={SUCCESS} /> : <ToggleLeft size={36} color={subtle} />}
               </button>
             </div>
@@ -861,12 +946,28 @@ export const RemisionesView: React.FC<RemisionProps> = ({ dark = false, rolInici
             {habilitarInsumos && (
               <div style={{ borderTop: `1px solid ${borderNormal}`, paddingTop: 16 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                  <span style={{ fontSize: 12, fontWeight: 700, color: fg }}>Listado de Insumos</span>
-                  <button onClick={() => setInsumosEnviados([...insumosEnviados, { nombre: '', especificacion: '', cantidad: 0, unidad: 'Unidad' }])} style={{ background: `${INFO}15`, color: INFO, border: 'none', padding: '4px 10px', borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}><Plus size={12} /> Agregar Insumo</button>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: fg }}>
+                    Listado de Insumos <span style={{ fontWeight: 600, color: insumosEnviados.length >= MAX_INSUMOS_POR_REMISION ? DANGER : subtle }}>({insumosEnviados.length}/{MAX_INSUMOS_POR_REMISION})</span>
+                  </span>
+                  {(() => {
+                    const lleno = insumosEnviados.length >= MAX_INSUMOS_POR_REMISION;
+                    return (
+                      <button
+                        onClick={() => { if (!lleno) setInsumosEnviados([...insumosEnviados, { nombre: '', especificacion: '', cantidad: 0, unidad: 'Unidad' }]); }}
+                        disabled={lleno}
+                        title={lleno ? `Máximo ${MAX_INSUMOS_POR_REMISION} insumos por remisión` : 'Agregar insumo'}
+                        style={{ background: lleno ? `${subtle}15` : `${INFO}15`, color: lleno ? subtle : INFO, border: 'none', padding: '4px 10px', borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: lleno ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <Plus size={12} /> Agregar Insumo
+                      </button>
+                    );
+                  })()}
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   {insumosEnviados.length === 0 ? (
-                    <div style={{ textAlign: 'center', padding: 16, color: subtle, fontSize: 12, backgroundColor: inputBg, borderRadius: 8 }}>Aún no has agregado insumos.</div>
+                    <div {...marca('insumos')} tabIndex={-1} style={{ textAlign: 'center', padding: 16, color: subtle, fontSize: 12, backgroundColor: inputBg, borderRadius: 8, outline: 'none', border: errorDe('insumos') ? `1px solid ${DANGER}` : '1px solid transparent' }}>
+                      Aún no has agregado insumos.
+                      {mensajeDe('insumos')}
+                    </div>
                   ) : (
                     <>
                       <datalist id="sugerencias-insumos">
@@ -876,31 +977,41 @@ export const RemisionesView: React.FC<RemisionProps> = ({ dark = false, rolInici
                         <span>Insumo</span><span>Especificación</span><span>Cantidad</span><span>Unidad</span><span style={{ width: 16 }} />
                       </div>
                       {insumosEnviados.map((ins, idx) => {
-                        const cambiar = (cambios: Partial<InsumoForm>) =>
+                        const cambiar = (cambios: Partial<InsumoForm>, campo: string) => {
                           setInsumosEnviados(insumosEnviados.map((x, i) => i === idx ? { ...x, ...cambios } : x));
+                          tocar(`ins-${idx}-${campo}`);
+                        };
+                        const chico = { ...inputEstilo, padding: '8px 10px', fontSize: 12 };
                         const obligatoria = requiereEspecificacion(ins.unidad);
                         return (
-                          <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1.4fr 1.6fr 0.8fr 1fr auto', gap: 8, alignItems: 'center' }}>
-                            <input type="text" list="sugerencias-insumos" placeholder="Buscar o escribir (ej. Hilo)" maxLength={60}
-                              value={ins.nombre} onChange={(e) => cambiar({ nombre: e.target.value })}
-                              style={{ ...inputEstilo, padding: '8px 10px', fontSize: 12 }} />
-                            <input type="text" maxLength={60}
-                              placeholder={obligatoria ? 'Obligatoria (ej. negro 45 m)' : 'Opcional (ej. negro)'}
-                              value={ins.especificacion} onChange={(e) => cambiar({ especificacion: e.target.value })}
-                              title="Color, tamaño, calibre, metros por cono..."
-                              style={{ ...inputEstilo, padding: '8px 10px', fontSize: 12 }} />
-                            <input type="number" min={1} placeholder="Cant." value={ins.cantidad || ''}
-                              onChange={(e) => cambiar({ cantidad: Number(e.target.value) })}
-                              style={{ ...inputEstilo, padding: '8px 10px', fontSize: 12 }} />
-                            <select value={ins.unidad} onChange={(e) => cambiar({ unidad: e.target.value })} style={{ ...inputEstilo, padding: '8px 10px', fontSize: 12 }}>
-                              {(UNIDADES_INSUMO.includes(ins.unidad) ? UNIDADES_INSUMO : [ins.unidad, ...UNIDADES_INSUMO]).map(u => <option key={u} value={u}>{u}</option>)}
-                            </select>
-                            <button onClick={() => setInsumosEnviados(insumosEnviados.filter((_, i) => i !== idx))} style={{ background: 'transparent', border: 'none', color: DANGER, cursor: 'pointer' }}><Trash2 size={16} /></button>
+                          <div key={idx}>
+                            <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1.6fr 0.8fr 1fr auto', gap: 8, alignItems: 'center' }}>
+                              <input type="text" list="sugerencias-insumos" placeholder="Buscar o escribir (ej. Hilo)" maxLength={60}
+                                value={ins.nombre} {...marca(`ins-${idx}-nombre`)} onChange={(e) => cambiar({ nombre: e.target.value }, 'nombre')}
+                                onBlur={() => tocar(`ins-${idx}-nombre`)}
+                                style={conError(chico, `ins-${idx}-nombre`)} />
+                              <input type="text" maxLength={60}
+                                placeholder={obligatoria ? 'Obligatoria (ej. negro 45 m)' : 'Opcional (ej. negro)'}
+                                value={ins.especificacion} {...marca(`ins-${idx}-espec`)} onChange={(e) => cambiar({ especificacion: e.target.value }, 'espec')}
+                                onBlur={() => tocar(`ins-${idx}-espec`)}
+                                title="Color, tamaño, calibre, metros por cono..."
+                                style={conError(chico, `ins-${idx}-espec`)} />
+                              <input type="number" min={1} max={MAX_CANTIDAD_INSUMO} step={1} placeholder="Cant." value={ins.cantidad || ''}
+                                {...marca(`ins-${idx}-cantidad`)} onChange={(e) => cambiar({ cantidad: Number(e.target.value) }, 'cantidad')}
+                                onBlur={() => tocar(`ins-${idx}-cantidad`)}
+                                style={conError(chico, `ins-${idx}-cantidad`)} />
+                              <select value={ins.unidad} onChange={(e) => cambiar({ unidad: e.target.value }, 'espec')} style={chico}>
+                                {(UNIDADES_INSUMO.includes(ins.unidad) ? UNIDADES_INSUMO : [ins.unidad, ...UNIDADES_INSUMO]).map(u => <option key={u} value={u}>{u}</option>)}
+                              </select>
+                              <button onClick={() => setInsumosEnviados(insumosEnviados.filter((_, i) => i !== idx))} style={{ background: 'transparent', border: 'none', color: DANGER, cursor: 'pointer' }}><Trash2 size={16} /></button>
+                            </div>
+                            {mensajeDe(`ins-${idx}-nombre`, `ins-${idx}-espec`, `ins-${idx}-cantidad`)}
                           </div>
                         );
                       })}
                       <div style={{ fontSize: 11, color: subtle }}>
                         La especificación es obligatoria si la unidad es Unidad, Paquete o Carrete. Se guarda como «Hilo · negro 45 m».
+                        Máximo {MAX_INSUMOS_POR_REMISION} insumos por remisión y {MAX_CANTIDAD_INSUMO.toLocaleString('es-CO')} de cada uno.
                       </div>
                     </>
                   )}
@@ -916,27 +1027,46 @@ export const RemisionesView: React.FC<RemisionProps> = ({ dark = false, rolInici
             <button onClick={() => setDetalles([...detalles, { nombre: '', talla: 'S', cantidad: 0 }])} style={{ background: 'transparent', color: GOLD, border: `1px solid ${GOLD}`, padding: '6px 12px', borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}><Plus size={14} /> Añadir Prenda</button>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12, overflowY: 'auto', flex: 1, paddingRight: 4 }}>
-            {detalles.map((det, index) => (
-              <div key={index} style={{ background: inputBg, borderRadius: 10, padding: 14, display: 'grid', gridTemplateColumns: '2fr 1fr 1fr auto', gap: 12, alignItems: 'end', border: `1px solid ${borderNormal}` }}>
-                <div>
-                  <label style={{ fontSize: 10, fontWeight: 700, color: subtle, display: 'block', marginBottom: 6 }}>PRENDA</label>
-                  <input type="text" value={det.nombre} onChange={(e) => setDetalles(detalles.map((x, i) => i === index ? { ...x, nombre: e.target.value } : x))} placeholder="Ej. Camisa polo" style={{ ...inputEstilo, padding: '8px 10px', fontSize: 12, backgroundColor: cardBg }} />
+            {detalles.map((det, index) => {
+              const cambiar = (cambios: Partial<DetallePieza>, campo: string) => {
+                setDetalles(detalles.map((x, i) => i === index ? { ...x, ...cambios } : x));
+                tocar(`det-${index}-${campo}`);
+                // Prenda y talla van juntas: así se avisa de inmediato si quedan repetidas
+                if (campo === 'nombre' || campo === 'talla') { tocar(`det-${index}-nombre`); tocar(`det-${index}-talla`); }
+              };
+              const chico = { ...inputEstilo, padding: '8px 10px', fontSize: 12, backgroundColor: cardBg };
+              const filaConError = ['nombre', 'talla', 'cantidad'].some(c => errorDe(`det-${index}-${c}`));
+              return (
+              <div key={index} style={{ background: inputBg, borderRadius: 10, padding: 14, border: `1px solid ${filaConError ? `${DANGER}80` : borderNormal}` }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr auto', gap: 12, alignItems: 'end' }}>
+                  <div>
+                    <label style={{ fontSize: 10, fontWeight: 700, color: subtle, display: 'block', marginBottom: 6 }}>PRENDA <span style={{ color: DANGER }}>*</span></label>
+                    <input type="text" maxLength={100} value={det.nombre} {...marca(`det-${index}-nombre`)}
+                      onChange={(e) => cambiar({ nombre: e.target.value }, 'nombre')} onBlur={() => tocar(`det-${index}-nombre`)}
+                      placeholder="Ej. Camisa polo" style={conError(chico, `det-${index}-nombre`)} />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 10, fontWeight: 700, color: subtle, display: 'block', marginBottom: 6 }}>TALLA <span style={{ color: DANGER }}>*</span></label>
+                    <select value={det.talla} {...marca(`det-${index}-talla`)}
+                      onChange={(e) => cambiar({ talla: e.target.value }, 'talla')}
+                      style={conError(chico, `det-${index}-talla`)}>
+                      {(TALLAS.includes(det.talla) ? TALLAS : [det.talla, ...TALLAS]).map(t => <option key={t} value={t}>{t}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 10, fontWeight: 700, color: subtle, display: 'block', marginBottom: 6 }}>CANTIDAD <span style={{ color: DANGER }}>*</span></label>
+                    <input type="number" min={1} step={1} value={det.cantidad || ''} {...marca(`det-${index}-cantidad`)}
+                      onChange={(e) => cambiar({ cantidad: Number(e.target.value) }, 'cantidad')} onBlur={() => tocar(`det-${index}-cantidad`)}
+                      placeholder="0" style={conError(chico, `det-${index}-cantidad`)} />
+                  </div>
+                  <div style={{ paddingBottom: 4 }}>
+                    <button onClick={() => { setDetalles(detalles.filter((_, i) => i !== index)); setTocados({}); }} disabled={detalles.length === 1} title={detalles.length === 1 ? 'La remisión necesita al menos una prenda' : 'Quitar prenda'} style={{ background: 'transparent', border: 'none', color: detalles.length === 1 ? subtle : DANGER, cursor: detalles.length === 1 ? 'not-allowed' : 'pointer' }}><Trash2 size={18} /></button>
+                  </div>
                 </div>
-                <div>
-                  <label style={{ fontSize: 10, fontWeight: 700, color: subtle, display: 'block', marginBottom: 6 }}>TALLA</label>
-                  <select value={det.talla} onChange={(e) => setDetalles(detalles.map((x, i) => i === index ? { ...x, talla: e.target.value } : x))} style={{ ...inputEstilo, padding: '8px 10px', fontSize: 12, backgroundColor: cardBg }}>
-                    {(TALLAS.includes(det.talla) ? TALLAS : [det.talla, ...TALLAS]).map(t => <option key={t} value={t}>{t}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label style={{ fontSize: 10, fontWeight: 700, color: subtle, display: 'block', marginBottom: 6 }}>CANTIDAD</label>
-                  <input type="number" min={1} value={det.cantidad || ''} onChange={(e) => setDetalles(detalles.map((x, i) => i === index ? { ...x, cantidad: Number(e.target.value) } : x))} placeholder="0" style={{ ...inputEstilo, padding: '8px 10px', fontSize: 12, backgroundColor: cardBg }} />
-                </div>
-                <div style={{ paddingBottom: 4 }}>
-                  <button onClick={() => setDetalles(detalles.filter((_, i) => i !== index))} disabled={detalles.length === 1} style={{ background: 'transparent', border: 'none', color: detalles.length === 1 ? subtle : DANGER, cursor: detalles.length === 1 ? 'not-allowed' : 'pointer' }}><Trash2 size={18} /></button>
-                </div>
+                {mensajeDe(`det-${index}-nombre`, `det-${index}-talla`, `det-${index}-cantidad`)}
               </div>
-            ))}
+              );
+            })}
           </div>
 
           <div style={{ marginTop: 20, paddingTop: 16, borderTop: `2px dashed ${borderNormal}`, display: 'flex', flexDirection: 'column', gap: 8 }}>

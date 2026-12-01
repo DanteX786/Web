@@ -5,6 +5,9 @@ from app.domain.interfaces.insumo_enviado_repository import IInsumoEnviadoReposi
 # Mientras la remisión esté en uno de estos estados el cliente puede mandar o corregir insumos
 ESTADOS_EDITABLES = ("Pendiente", "Aprobada", "En producción")
 
+# Igual que en el formulario de la remisión (remision_schema.MAX_INSUMOS_POR_REMISION)
+MAX_INSUMOS_POR_REMISION = 20
+
 
 class InsumoEnviadoService:
     """Insumos que el cliente manda junto con la remisión (botones, hilos, cremalleras...).
@@ -39,6 +42,10 @@ class InsumoEnviadoService:
     def crear(self, datos: dict) -> InsumoEnviado:
         id_remision = datos.pop("id_remision")
         self._validar_remision_abierta(id_remision)
+        if len(self.repo.listar(id_remision)) >= MAX_INSUMOS_POR_REMISION:
+            raise ConflictError(
+                f"La remisión {id_remision} ya tiene {MAX_INSUMOS_POR_REMISION} insumos, que es el máximo permitido."
+            )
         nuevo_id = self.repo.crear(id_remision, datos)
         return self.obtener(nuevo_id)
 

@@ -298,11 +298,13 @@ export const InsumosEnviadosView: React.FC<InsumosEnviadosViewProps> = ({ dark =
   // Lógica para seccionar los datos por página
   const [currentPage, setCurrentPage] = useState(1);
   useEffect(() => { setCurrentPage(1); }, [busqueda]);
-  const itemsPerPage = 5;
+  const itemsPerPage = 8;
   const indexOfLastItem = currentPage * itemsPerPage;
   const indexOfFirstItem = indexOfLastItem - itemsPerPage;
   const currentItems = insumosFiltrados.slice(indexOfFirstItem, indexOfLastItem);
   const totalPages = Math.ceil(insumosFiltrados.length / itemsPerPage);
+  // Si se borran registros y la página actual queda vacía, vuelve a la última que tenga datos
+  useEffect(() => { if (currentPage > Math.max(totalPages, 1)) setCurrentPage(Math.max(totalPages, 1)); }, [totalPages, currentPage]);
 
   const fg = dark ? "#F8F9FA" : "#121212";
   const subtle = dark ? "#9A9A9A" : "#6B6B6B";
@@ -372,6 +374,8 @@ export const InsumosEnviadosView: React.FC<InsumosEnviadosViewProps> = ({ dark =
       </TableShell>
 
       {/* CONTROLES DE PAGINACIÓN */}
+      {/* La paginación solo aparece cuando hay más registros de los que caben en una página (8) */}
+      {totalPages > 1 && (
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 16, padding: '0 8px' }}>
         <span style={{ fontSize: 12, color: subtle, fontFamily: 'Montserrat, sans-serif' }}>
           Mostrando de {insumosFiltrados.length === 0 ? 0 : indexOfFirstItem + 1} a {Math.min(indexOfLastItem, insumosFiltrados.length)} de {insumosFiltrados.length} registros
@@ -411,6 +415,7 @@ export const InsumosEnviadosView: React.FC<InsumosEnviadosViewProps> = ({ dark =
           </button>
         </div>
       </div>
+      )}
 
       {/* MODAL CREAR / EDITAR */}
       {modalEdit && (

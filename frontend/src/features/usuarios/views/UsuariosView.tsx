@@ -19,7 +19,7 @@ interface Props {
   onNavegar?: (vista: string) => void;
 }
 
-const POR_PAGINA = 10;
+const POR_PAGINA = 8;
 
 const COLOR_CUENTA: Record<EstadoCuenta, string> = {
   'Activa': SUCCESS,
