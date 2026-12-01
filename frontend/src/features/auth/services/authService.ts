@@ -39,15 +39,21 @@ export interface Usuario {
   tipo_telefono: TipoTelefono | null;
   /** Empleado con contraseña temporal (la que le llegó al correo): debe crear la suya al entrar. */
   debe_cambiar_contrasena?: boolean;
+  /** Nunca aceptó los términos y la política de datos, o se publicó una versión nueva: debe aceptarlos para entrar. */
+  debe_aceptar_terminos?: boolean;
+  version_terminos_vigente?: string | null;
   /** Tabla maestra de usuarios: Sin acceso | Invitado | Activa */
   estado_cuenta?: EstadoCuenta;
   permisos: string[];
+  /** Privilegios por permiso: { "Gestionar clientes": ["Ver", "Crear"], ... } */
+  privilegios?: Record<string, string[]>;
 }
 
 export type EstadoCuenta = "Sin acceso" | "Invitado" | "Activa";
 
-/** Datos del cliente invitado que se muestran en "Activar cuenta". */
+/** Datos del empleado o cliente invitado que se muestran en "Activar cuenta". */
 export interface InvitacionInfo {
+  tipo: TipoUsuario;
   nombre: string;
   correo: string;
   documento: string | null;
@@ -80,6 +86,9 @@ export interface RegistroDatos {
   direccion?: string | null;
   contrasena: string;
   confirmar_contrasena: string;
+  /** CU_02.2.3: aceptó los términos y la política de datos al registrarse (versión que se le mostró). */
+  acepta_terminos: boolean;
+  version_terminos: string;
 }
 
 export interface CodigoEnviado {
@@ -141,6 +150,13 @@ export const authService = {
   primerCambio: (token: string, contrasena_actual: string, nueva_contrasena: string, confirmar_contrasena: string) =>
     api.post<Sesion>("/auth/primer-cambio", { contrasena_actual, nueva_contrasena, confirmar_contrasena },
       { headers: { Authorization: `Bearer ${token}` } }).then((r) => r.data),
+
+  /** CU_02.2.3: acepta la versión de los términos y la política de datos que se le mostró. Devuelve el usuario actualizado. */
+  aceptarTerminos: (version: string) =>
+    api.post<Usuario>("/auth/aceptar-terminos", { acepta: true, version }).then((r) => {
+      localStorage.setItem("usuario", JSON.stringify(r.data));
+      return r.data;
+    }),
 
   /** Cambia la contraseña (clientes y empleados) y cierra la sesión en TODOS los dispositivos, incluido este. */
   cambiarContrasena: (contrasena_actual: string, nueva_contrasena: string, confirmar_contrasena: string) =>

@@ -3,7 +3,13 @@ import { api } from "../../../shared/utils/api";
 export interface TipoInsumo {
   id: string;
   nombre: string;
+  estado?: "Activo" | "Inactivo"; // los inactivos no se ofrecen para insumos nuevos
 }
+
+export type EstadoInsumo = "Activo" | "Inactivo";
+
+/** En qué se cuenta el stock del insumo. */
+export const UNIDADES_MEDIDA = ["Unidad", "Metro"] as const;
 
 export interface Insumo {
   id: string;
@@ -12,6 +18,10 @@ export interface Insumo {
   stock: number;
   tipo_id: string | null;
   tipo_nombre: string | null;
+  unidad_medida: string;   // Unidad | Metro
+  stock_minimo: number;    // por debajo de este valor queda con stock bajo
+  stock_maximo: number;
+  estado: EstadoInsumo;
 }
 
 /** Datos para crear (el id lo genera la base de datos; stock es el stock inicial). */
@@ -20,6 +30,9 @@ export interface InsumoCrearDatos {
   descripcion?: string | null;
   stock: number;
   tipo_id: string;
+  unidad_medida: string;
+  stock_minimo: number;
+  stock_maximo: number;
 }
 
 /** Datos para editar (el stock no se edita: lo mueven las compras y la producción). */
@@ -40,6 +53,9 @@ export const insumoService = {
 
   actualizar: (id: string, datos: InsumoActualizarDatos) =>
     api.put<Insumo>(`/insumos/${id}`, datos).then((r) => r.data),
+
+  cambiarEstado: (id: string, estado: EstadoInsumo) =>
+    api.patch<Insumo>(`/insumos/${id}/estado`, { estado }).then((r) => r.data),
 
   eliminar: (id: string) =>
     api.delete(`/insumos/${id}`).then(() => undefined),

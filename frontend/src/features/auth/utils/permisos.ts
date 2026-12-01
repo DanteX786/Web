@@ -38,15 +38,36 @@ const ORDEN_INICIO = [
 
 export const esAdministrador = (u: Usuario | null) => u?.rol === "Administrador";
 
-/** ¿El usuario puede abrir esta vista? El Administrador puede abrir todas (menos Mi perfil). */
+export type NombrePrivilegio = "Ver" | "Crear" | "Editar" | "Eliminar";
+
+/**
+ * ¿El usuario tiene este privilegio en este permiso? (tabla rol_x_permiso_x_privilegio)
+ * El Administrador puede todo. Sirve para mostrar u ocultar botones, por ejemplo:
+ *   {puede(usuario, "Gestionar clientes", "Eliminar") && <BotonEliminar />}
+ */
+export function puede(usuario: Usuario | null, permiso: string, privilegio: NombrePrivilegio): boolean {
+  if (!usuario) return false;
+  if (esAdministrador(usuario)) return true;
+  if (!usuario.permisos.includes(permiso)) return false;
+  // Si el backend todavía no envía privilegios, el permiso se toma completo (como antes)
+  if (!usuario.privilegios) return true;
+  return (usuario.privilegios[permiso] ?? []).includes(privilegio);
+}
+
+/** Vistas que son solo del operario: el Administrador no las ve (tiene su propia vista). */
+const SOLO_OPERARIO = ["registroDiarioEmpleado"];
+
+/** ¿El usuario puede abrir esta vista? El Administrador puede abrir todas (menos Mi perfil y las del operario). */
 export function puedeVer(usuario: Usuario | null, vista: string): boolean {
   if (!usuario) return false;
   // Mi perfil: el cliente lo edita y el empleado solo lo consulta. El administrador no lo necesita.
   if (vista === "miPerfil") return !esAdministrador(usuario);
-  if (esAdministrador(usuario)) return true;
+  // Registro diario: el administrador usa "Registro Diario" (historial); "Mis tareas" es del operario
+  if (esAdministrador(usuario)) return !SOLO_OPERARIO.includes(vista);
   const requeridos = PERMISOS_POR_VISTA[vista];
   if (!requeridos) return false; // vista desconocida: cerrada por seguridad
-  return requeridos.some((p) => usuario.permisos.includes(p));
+  // La vista aparece en el menú si tiene el privilegio Ver en alguno de sus permisos
+  return requeridos.some((p) => puede(usuario, p, "Ver"));
 }
 
 /** Primera vista que el usuario puede abrir (si no tiene ninguna, Mi perfil). */

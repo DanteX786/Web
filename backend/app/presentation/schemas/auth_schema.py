@@ -22,6 +22,9 @@ class RegistroClienteEntrada(BaseModel):
     direccion: str | None = Field(default=None, max_length=150)
     contrasena: str = Field(max_length=72)
     confirmar_contrasena: str = Field(max_length=72)
+    # CU_02.2.3: el cliente acepta los términos y la política de datos al registrarse
+    acepta_terminos: bool = False
+    version_terminos: str | None = Field(default=None, max_length=10)
 
 
 class CorreoEntrada(BaseModel):
@@ -78,8 +81,11 @@ class UsuarioRespuesta(BaseModel):
     nombre_contacto: str | None = None
     tipo_telefono: str | None
     debe_cambiar_contrasena: bool = False
+    debe_aceptar_terminos: bool = False          # nunca los aceptó o hay versión nueva
+    version_terminos_vigente: str | None = None
     estado_cuenta: str = "Activa"
     permisos: list[str]
+    privilegios: dict[str, list[str]] = {}   # {"Gestionar clientes": ["Ver", "Crear"], ...}
 
 
 class SesionRespuesta(BaseModel):
@@ -104,6 +110,7 @@ class TokenRestablecerRespuesta(BaseModel):
 
 class InvitacionRespuesta(BaseModel):
     """Lo que muestra la pantalla "Activar cuenta" (sin datos sensibles)."""
+    tipo: str                      # Empleado | Cliente
     nombre: str
     correo: str
     documento: str | None
@@ -123,3 +130,9 @@ class PrimerCambioEntrada(BaseModel):
     contrasena_actual: str = Field(max_length=72, description="La contraseña temporal que llegó al correo")
     nueva_contrasena: str = Field(max_length=72)
     confirmar_contrasena: str = Field(max_length=72)
+
+
+class AceptarTerminosEntrada(BaseModel):
+    """«He leído y acepto los términos y condiciones y la política de tratamiento de datos personales»."""
+    acepta: bool = False
+    version: str = Field(max_length=10, description="La versión de los documentos que se le mostró")

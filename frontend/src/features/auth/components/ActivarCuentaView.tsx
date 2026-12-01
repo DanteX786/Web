@@ -8,6 +8,8 @@ import logo_negro from '../../../../public/images/logo negro.png';
 import { authService, guardarSesion, nombreTipoDocumento, type InvitacionInfo, type Usuario } from '../services/authService';
 import { REGLAS_CONTRASENA, validarConfirmacion, validarContrasenaNueva } from '../utils/validaciones';
 import { mensajeError } from '../../../shared/utils/api';
+import { POLITICA_DATOS, TERMINOS_Y_CONDICIONES, type DocumentoLegal } from '../utils/documentosLegales';
+import { DocumentoLegalModal } from './DocumentoLegalModal';
 
 const GOLD = '#C9A227';
 const GOLD_LIGHT = '#E6B84A';
@@ -25,8 +27,8 @@ interface Props {
 }
 
 /**
- * Pantalla pública "Activar cuenta" para el cliente que registró el taller.
- * El cliente crea su contraseña, acepta el tratamiento de datos y entra de una vez.
+ * Pantalla pública "Activar cuenta" (CU_02.2.2) para el empleado o el cliente que registró el taller.
+ * Crea su contraseña, acepta los términos y la política de datos (CU_02.2.3) y entra de una vez.
  */
 export const ActivarCuentaView: React.FC<Props> = ({ token, onActivada, onIrALogin }) => {
   const [dark, setDark] = useState(false);
@@ -39,6 +41,7 @@ export const ActivarCuentaView: React.FC<Props> = ({ token, onActivada, onIrALog
   const [ver1, setVer1] = useState(false);
   const [ver2, setVer2] = useState(false);
   const [acepta, setAcepta] = useState(false);
+  const [leyendo, setLeyendo] = useState<DocumentoLegal | null>(null);
   const [error, setError] = useState('');
   const [guardando, setGuardando] = useState(false);
 
@@ -64,7 +67,7 @@ export const ActivarCuentaView: React.FC<Props> = ({ token, onActivada, onIrALog
   const activar = async (e: React.FormEvent) => {
     e.preventDefault();
     const problema = validarContrasenaNueva(contrasena) ?? validarConfirmacion(contrasena, confirmar)
-      ?? (acepta ? null : 'Debes aceptar la política de tratamiento de datos.');
+      ?? (acepta ? null : 'Debes aceptar los términos y condiciones y la política de tratamiento de datos.');
     if (problema) { setError(problema); return; }
     setGuardando(true);
     setError('');
@@ -131,7 +134,9 @@ export const ActivarCuentaView: React.FC<Props> = ({ token, onActivada, onIrALog
                   <h1 style={{ fontSize: 22, fontWeight: 800, color: fg, margin: 0 }}>Activa tu cuenta</h1>
                 </div>
                 <p style={{ fontSize: 13, color: subtle, margin: '0 0 18px' }}>
-                  Hola <b style={{ color: fg }}>{info.nombre}</b>, el taller te registró como cliente. Crea tu contraseña para seguir tus remisiones en línea.
+                  Hola <b style={{ color: fg }}>{info.nombre}</b>, {info.tipo === 'Empleado'
+                    ? 'el taller te registró como empleado. Crea tu contraseña para entrar al aplicativo.'
+                    : 'el taller te registró como cliente. Crea tu contraseña para seguir tus remisiones en línea.'}
                 </p>
 
                 <div style={{ background: `${GOLD}12`, border: `1px solid ${GOLD}40`, borderRadius: 10, padding: '10px 14px', marginBottom: 18, fontSize: 12, color: fg }}>
@@ -183,8 +188,10 @@ export const ActivarCuentaView: React.FC<Props> = ({ token, onActivada, onIrALog
                     <input type="checkbox" checked={acepta} onChange={(e) => { setAcepta(e.target.checked); setError(''); }}
                       style={{ marginTop: 2, accentColor: GOLD }} />
                     <span>
-                      Autorizo al Taller y Confecciones CDS a tratar mis datos personales para gestionar mis remisiones y
-                      comunicarse conmigo, de acuerdo con la Ley 1581 de 2012 (protección de datos personales).
+                      He leído y acepto los{' '}
+                      <button type="button" onClick={() => setLeyendo(TERMINOS_Y_CONDICIONES)} style={{ background: 'none', border: 'none', padding: 0, color: GOLD, fontWeight: 700, cursor: 'pointer', textDecoration: 'underline', fontSize: 'inherit', fontFamily: FONT }}>términos y condiciones</button>{' '}
+                      y la{' '}
+                      <button type="button" onClick={() => setLeyendo(POLITICA_DATOS)} style={{ background: 'none', border: 'none', padding: 0, color: GOLD, fontWeight: 700, cursor: 'pointer', textDecoration: 'underline', fontSize: 'inherit', fontFamily: FONT }}>política de tratamiento de datos personales</button>.
                     </span>
                   </label>
 
@@ -208,6 +215,7 @@ export const ActivarCuentaView: React.FC<Props> = ({ token, onActivada, onIrALog
           </div>
         </div>
       </div>
+      {leyendo && <DocumentoLegalModal doc={leyendo} dark={dark} onClose={() => setLeyendo(null)} />}
     </div>
   );
 };

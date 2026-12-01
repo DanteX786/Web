@@ -27,7 +27,7 @@ def obtener(id_empleado: str, service: EmpleadoService = Depends(get_empleado_se
 
 
 @router.post("", response_model=EmpleadoRespuesta, status_code=status.HTTP_201_CREATED,
-             summary="Registrar empleado: se le envía una contraseña temporal al correo (debe cambiarla al entrar)")
+             summary="Registrar empleado: se le envía al correo el enlace para activar su cuenta y crear su contraseña")
 def crear(datos: EmpleadoCrear, service: EmpleadoService = Depends(get_empleado_service)):
     return service.crear(datos.model_dump())
 
@@ -48,7 +48,7 @@ def cambiar_estado(id_empleado: str, datos: EmpleadoEstado,
 
 
 @router.post("/{id_empleado}/reenviar-acceso", response_model=EmpleadoRespuesta,
-             summary="Generar otra contraseña temporal y enviarla al correo del empleado")
+             summary="Reenviar al empleado el enlace para activar su cuenta (anula el anterior)")
 def reenviar_acceso(id_empleado: str, service: EmpleadoService = Depends(get_empleado_service)):
     return service.reenviar_acceso(id_empleado)
 

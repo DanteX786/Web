@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 
-from app.domain.entities.rol import Permiso, Rol
+from app.domain.entities.rol import Permiso, Privilegio, Rol
 
 
 class IRolRepository(ABC):
@@ -14,6 +14,9 @@ class IRolRepository(ABC):
     def listar_permisos(self) -> list[Permiso]: ...
 
     @abstractmethod
+    def listar_privilegios(self) -> list[Privilegio]: ...
+
+    @abstractmethod
     def permisos_existen(self, ids_permisos: list[str]) -> bool: ...
 
     @abstractmethod
@@ -22,11 +25,13 @@ class IRolRepository(ABC):
     @abstractmethod
     def tiene_empleados(self, id_rol: str) -> bool: ...
 
-    @abstractmethod
-    def crear(self, datos: dict, ids_permisos: list[str]) -> Rol: ...
+    # asignaciones: {id_permiso: [id_privilegio, ...]}
 
     @abstractmethod
-    def actualizar(self, id_rol: str, datos: dict, ids_permisos: list[str] | None) -> Rol | None: ...
+    def crear(self, datos: dict, asignaciones: dict[str, list[str]]) -> Rol: ...
+
+    @abstractmethod
+    def actualizar(self, id_rol: str, datos: dict, asignaciones: dict[str, list[str]] | None) -> Rol | None: ...
 
     @abstractmethod
     def eliminar(self, id_rol: str) -> bool: ...

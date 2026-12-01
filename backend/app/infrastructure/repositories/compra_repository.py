@@ -3,26 +3,30 @@ from contextlib import contextmanager
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
-from app.domain.entities.compra import Compra, DetalleCompra
+from app.domain.entities.compra import ESTADO_ANULADA, ESTADO_REGISTRADA, Compra, DetalleCompra
+from app.domain.exceptions.errors import ConflictError
 from app.domain.interfaces.compra_repository import ICompraRepository
 
 # IMPORTANTE: la base de datos ya hace dos cosas solas con el trigger
 # trg_detalle_compra_stock de tb_detalle_compras:
-#   1. Suma / resta el stock de tb_insumos al insertar, editar o borrar una línea
-#      (y rechaza la operación si lo comprado ya se usó en producción).
-#   2. Recalcula tb_compras.total_compra (la columna subtotal se calcula sola).
-# Por eso este repositorio NO toca el stock ni el total: si lo hiciera, se sumaría dos veces.
+#   1. Suma el stock de tb_insumos al insertar una línea.
+#   2. Recalcula tb_compras.total_compra (sin IVA; la columna subtotal se calcula sola).
+# Por eso al CREAR este repositorio no toca el stock ni el total.
+#
+# ANULAR no borra las líneas (la compra queda como registro histórico), así que el trigger
+# no se dispara: aquí se descuenta el stock a mano, una sola vez, dentro de la transacción.
 
 SELECT_COMPRAS = """
     SELECT c.id_compras AS id, c.fecha_compra AS fecha, c.id_proveedor,
-           p.nombre AS nombre_proveedor, c.descripcion, c.total_compra AS total
+           p.nombre AS nombre_proveedor, c.descripcion, c.total_compra AS subtotal,
+           c.estado, c.fecha_anulacion
       FROM tb_compras c
       LEFT JOIN proveedores p ON p.id_proveedores = c.id_proveedor
 """
 
 SELECT_DETALLES = text("""
     SELECT d.id_compras AS id_compra, d.id_insumos AS id_insumo, i.nombre AS nombre_insumo,
-           d.cantidad, d.valor_unitario
+           i.unidad_medida, d.cantidad, d.valor_unitario, d.iva_porcentaje
       FROM tb_detalle_compras d
       LEFT JOIN tb_insumos i ON i.id_insumos = d.id_insumos
      WHERE d.id_compras IN :ids
@@ -54,7 +58,9 @@ class CompraRepository(ICompraRepository):
             raise
 
     def _con_detalles(self, filas) -> list[Compra]:
-        compras = [Compra(**{**f, "total": float(f["total"])}, detalles=[]) for f in filas]
+        compras = [
+            Compra(**{**f, "subtotal": float(f["subtotal"] or 0)}, detalles=[]) for f in filas
+        ]
         if not compras:
             return []
         por_id = {c.id: c for c in compras}
@@ -62,19 +68,21 @@ class CompraRepository(ICompraRepository):
             por_id[d["id_compra"]].detalles.append(DetalleCompra(
                 id_insumo=d["id_insumo"],
                 nombre_insumo=d["nombre_insumo"],
+                unidad_medida=d["unidad_medida"],
                 cantidad=d["cantidad"],
                 valor_unitario=float(d["valor_unitario"]),
+                iva_porcentaje=float(d["iva_porcentaje"] or 0),
             ))
         return compras
 
     def _insertar_detalle(self, id_compra: str, d: dict) -> None:
         self.db.execute(
             text("""
-                INSERT INTO tb_detalle_compras (id_compras, id_insumos, cantidad, valor_unitario)
-                VALUES (:compra, :insumo, :cantidad, :valor)
+                INSERT INTO tb_detalle_compras (id_compras, id_insumos, cantidad, valor_unitario, iva_porcentaje)
+                VALUES (:compra, :insumo, :cantidad, :valor, :iva)
             """),
-            {"compra": id_compra, "insumo": d["id_insumo"],
-             "cantidad": d["cantidad"], "valor": d["valor_unitario"]},
+            {"compra": id_compra, "insumo": d["id_insumo"], "cantidad": d["cantidad"],
+             "valor": d["valor_unitario"], "iva": d["iva_porcentaje"]},
         )
 
     # ---------- consultas ----------
@@ -112,17 +120,37 @@ class CompraRepository(ICompraRepository):
         ).scalars())
         return [i for i in ids_insumos if i not in existentes]
 
+    def listar_insumos(self) -> list[dict]:
+        filas = self.db.execute(text("""
+            SELECT id_insumos AS id, nombre, unidad_medida, stock
+              FROM tb_insumos
+             ORDER BY nombre
+        """)).mappings()
+        return [dict(f) for f in filas]
+
+    def insumos_sin_stock_para_anular(self, id_compra: str) -> list[str]:
+        return list(self.db.execute(
+            text("""
+                SELECT COALESCE(i.nombre, d.id_insumos)
+                  FROM tb_detalle_compras d
+                  JOIN tb_insumos i ON i.id_insumos = d.id_insumos
+                 WHERE d.id_compras = :id AND i.stock < d.cantidad
+                 ORDER BY i.nombre
+            """),
+            {"id": id_compra},
+        ).scalars())
+
     # ---------- escritura ----------
     def crear(self, cabecera: dict, detalles: list[dict]) -> Compra:
         with self._transaccion():
             campos = [c for c in CAMPOS_CABECERA if c in cabecera]
             id_compra = self.db.execute(
                 text(f"""
-                    INSERT INTO tb_compras ({", ".join(CAMPOS_CABECERA[c] for c in campos)})
-                    VALUES ({", ".join(f":{c}" for c in campos)})
+                    INSERT INTO tb_compras ({", ".join(CAMPOS_CABECERA[c] for c in campos)}, estado)
+                    VALUES ({", ".join(f":{c}" for c in campos)}, :estado)
                     RETURNING id_compras
                 """),
-                {c: cabecera[c] for c in campos},
+                {**{c: cabecera[c] for c in campos}, "estado": ESTADO_REGISTRADA},
             ).scalar_one()
             for d in detalles:
                 self._insertar_detalle(id_compra, d)
@@ -144,42 +172,43 @@ class CompraRepository(ICompraRepository):
                 )
         return self.obtener(id_compra)
 
-    def agregar_detalle(self, id_compra: str, detalle: dict) -> Compra:
+    def anular(self, id_compra: str) -> Compra:
         with self._transaccion():
-            self._insertar_detalle(id_compra, detalle)
-        return self.obtener(id_compra)
+            # Bloquea la compra para que dos personas no la anulen al mismo tiempo
+            estado = self.db.execute(
+                text("SELECT estado FROM tb_compras WHERE id_compras = :id FOR UPDATE"),
+                {"id": id_compra},
+            ).scalar()
+            if estado == ESTADO_ANULADA:
+                raise ConflictError(f"La compra {id_compra} ya está anulada.")
 
-    def reemplazar_detalle(self, id_compra: str, id_insumo_actual: str, detalle: dict) -> Compra:
-        """Cambia insumo, cantidad o valor de una línea. El trigger devuelve el stock
-        de lo anterior y suma el de lo nuevo."""
-        with self._transaccion():
+            lineas = self.db.execute(
+                text("SELECT COUNT(*) FROM tb_detalle_compras WHERE id_compras = :id"),
+                {"id": id_compra},
+            ).scalar_one()
+            # Solo descuenta si TODOS los insumos tienen stock suficiente
+            descontadas = self.db.execute(
+                text("""
+                    UPDATE tb_insumos i
+                       SET stock = i.stock - d.cantidad
+                      FROM tb_detalle_compras d
+                     WHERE d.id_compras = :id
+                       AND d.id_insumos = i.id_insumos
+                       AND i.stock >= d.cantidad
+                """),
+                {"id": id_compra},
+            ).rowcount
+            if descontadas != lineas:
+                raise ConflictError(
+                    "No se puede anular: algunos insumos de esta compra ya se usaron y no hay stock para descontar."
+                )
+
             self.db.execute(
                 text("""
-                    UPDATE tb_detalle_compras
-                       SET id_insumos = :insumo, cantidad = :cantidad, valor_unitario = :valor
-                     WHERE id_compras = :compra AND id_insumos = :actual
+                    UPDATE tb_compras
+                       SET estado = :anulada, fecha_anulacion = NOW()
+                     WHERE id_compras = :id
                 """),
-                {"compra": id_compra, "actual": id_insumo_actual, "insumo": detalle["id_insumo"],
-                 "cantidad": detalle["cantidad"], "valor": detalle["valor_unitario"]},
+                {"id": id_compra, "anulada": ESTADO_ANULADA},
             )
         return self.obtener(id_compra)
-
-    def eliminar_detalle(self, id_compra: str, id_insumo: str) -> Compra:
-        with self._transaccion():
-            self.db.execute(
-                text("DELETE FROM tb_detalle_compras WHERE id_compras = :compra AND id_insumos = :insumo"),
-                {"compra": id_compra, "insumo": id_insumo},
-            )
-        return self.obtener(id_compra)
-
-    def eliminar(self, id_compra: str) -> bool:
-        """Primero se borran las líneas (el trigger descuenta el stock) y luego la compra."""
-        with self._transaccion():
-            self.db.execute(
-                text("DELETE FROM tb_detalle_compras WHERE id_compras = :id"), {"id": id_compra}
-            )
-            fila = self.db.execute(
-                text("DELETE FROM tb_compras WHERE id_compras = :id RETURNING id_compras"),
-                {"id": id_compra},
-            ).first()
-        return fila is not None

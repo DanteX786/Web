@@ -75,7 +75,7 @@ export default function UsuariosView({ dark = false, onNavegar }: Props) {
 
   const cuenta = (e: EstadoCuenta) => usuarios.filter((u) => u.estado_cuenta === e).length;
 
-  /** Cliente: enlace para activar la cuenta. Empleado: nueva contraseña temporal. */
+  /** Empleado o cliente: enlace para activar la cuenta (anula el anterior). */
   const puedeInvitar = (u: UsuarioMaestro) => u.estado === 'Activo' && u.estado_cuenta !== 'Activa';
 
   const confirmarInvitacion = async () => {
@@ -87,7 +87,7 @@ export default function UsuariosView({ dark = false, onNavegar }: Props) {
         toast.success(`Le enviamos a ${paraInvitar.correo} el enlace para activar su cuenta.`);
       } else {
         await empleadoService.reenviarAcceso(paraInvitar.id_origen);
-        toast.success(`Le enviamos a ${paraInvitar.correo} una nueva contraseña temporal.`);
+        toast.success(`Le enviamos a ${paraInvitar.correo} el enlace para activar su cuenta.`);
       }
       setParaInvitar(null);
       await cargar();
@@ -198,7 +198,7 @@ export default function UsuariosView({ dark = false, onNavegar }: Props) {
                     ? (u.estado_cuenta === 'Activa' ? 'Ya tiene su cuenta activa' : 'El usuario está inactivo')
                     : u.tipo_usuario === 'Cliente'
                       ? (u.estado_cuenta === 'Invitado' ? 'Reenviar invitación' : 'Enviar invitación para activar la cuenta')
-                      : 'Reenviar contraseña temporal'}>
+                      : 'Reenviar enlace para activar la cuenta'}>
                   <Mail size={14} />
                 </ActionCircleBtn>
                 {onNavegar && (
@@ -247,7 +247,7 @@ export default function UsuariosView({ dark = false, onNavegar }: Props) {
             : `¿Reenviar el acceso a ${paraInvitar.nombre}?`}
           mensaje={paraInvitar.tipo_usuario === 'Cliente'
             ? `Le llegará a ${paraInvitar.correo} un enlace para crear su contraseña (vence en 72 horas). Si ya tenía uno, el anterior deja de servir.`
-            : `Le llegará a ${paraInvitar.correo} una nueva contraseña temporal. Al entrar deberá crear la suya.`}
+            : `Le llegará a ${paraInvitar.correo} un enlace para activar su cuenta y crear su contraseña (vence en 72 horas). Si ya tenía uno, el anterior deja de servir.`}
           confirmarLabel="Sí, enviar"
           variante="success"
           icono={<Mail size={28} color={SUCCESS} />}

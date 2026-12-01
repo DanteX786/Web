@@ -5,7 +5,7 @@ from app.application.auth_service import MENSAJE_CODIGO_ENVIADO, AuthService, Se
 from app.domain.entities.usuario import Usuario
 from app.presentation.dependencies.auth_dependencies import get_auth_service, get_usuario_actual
 from app.presentation.schemas.auth_schema import (
-    ActivarCuentaEntrada, CambiarContrasenaEntrada, CodigoEnviadoRespuesta, InvitacionRespuesta, ContrasenaActualEntrada,
+    AceptarTerminosEntrada, ActivarCuentaEntrada, CambiarContrasenaEntrada, CodigoEnviadoRespuesta, InvitacionRespuesta, ContrasenaActualEntrada,
     ContrasenaActualRespuesta, CorreoEntrada, LoginEntrada,
     MensajeRespuesta, PerfilEntrada, PrimerCambioEntrada, RegistroClienteEntrada, RestablecerEntrada, SesionRespuesta,
     TokenRestablecerRespuesta, UsuarioRespuesta, VerificarCodigoEntrada,
@@ -56,19 +56,20 @@ def registro(datos: RegistroClienteEntrada, service: AuthService = Depends(get_a
         nombre=datos.nombre, nombre_contacto=datos.nombre_contacto, correo=datos.correo,
         tipo_telefono=datos.tipo_telefono, telefono=datos.telefono, direccion=datos.direccion,
         contrasena=datos.contrasena, confirmar=datos.confirmar_contrasena,
+        acepta_terminos=datos.acepta_terminos, version_terminos=datos.version_terminos,
     ))
 
 
 # ------------------------------------------------------------------ Activación (clientes registrados por el taller)
 @router.get("/invitacion", response_model=InvitacionRespuesta,
-            summary="Datos del cliente invitado, a partir del enlace del correo (público)")
+            summary="Datos del empleado o cliente invitado, a partir del enlace del correo (público)")
 def invitacion(token: str = Query(..., description="El token que llega en el enlace ?activar=..."),
                service: AuthService = Depends(get_auth_service)):
     return service.info_invitacion(token)
 
 
 @router.post("/activar-cuenta", response_model=SesionRespuesta,
-             summary="El cliente invitado crea su contraseña y entra (el enlace sirve una sola vez)")
+             summary="El empleado o cliente invitado crea su contraseña, acepta los términos y entra (un solo uso)")
 def activar_cuenta(datos: ActivarCuentaEntrada, service: AuthService = Depends(get_auth_service)):
     return _sesion(service.activar_cuenta(datos.token, datos.contrasena, datos.confirmar_contrasena,
                                           datos.acepta_tratamiento_datos))
@@ -128,6 +129,14 @@ def primer_cambio(datos: PrimerCambioEntrada,
                   service: AuthService = Depends(get_auth_service)):
     return _sesion(service.primer_cambio(usuario, datos.contrasena_actual, datos.nueva_contrasena,
                                          datos.confirmar_contrasena))
+
+
+@router.post("/aceptar-terminos", response_model=UsuarioRespuesta,
+             summary="Aceptar los términos y condiciones y la política de datos (se pide antes de entrar)")
+def aceptar_terminos(datos: AceptarTerminosEntrada,
+                     usuario: Usuario = Depends(get_usuario_actual),
+                     service: AuthService = Depends(get_auth_service)):
+    return service.aceptar_terminos(usuario, datos.acepta, datos.version)
 
 
 @router.post("/cerrar-sesiones", response_model=MensajeRespuesta, summary="Cerrar sesión en todos los dispositivos")

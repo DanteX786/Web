@@ -1,13 +1,16 @@
 import re
+from typing import Callable
 
 import bcrypt
 
 from app.application.validaciones import (
-    generar_contrasena_temporal, normalizar_correo, problema_correo, problema_direccion,
+    normalizar_correo, problema_correo, problema_direccion,
     problema_identificacion, problema_nombre_persona, problema_telefono,
 )
 from app.domain.entities.empleado import Empleado
-from app.domain.exceptions.errors import ConflictError, ForbiddenError, NotFoundError, ValidacionError
+from app.domain.exceptions.errors import (
+    ConflictError, ForbiddenError, NotFoundError, ServicioNoDisponibleError, ValidacionError,
+)
 from app.domain.interfaces.empleado_repository import IEmpleadoRepository
 from app.domain.interfaces.seguridad import IEmailService, IVerificadorCorreo
 
@@ -23,19 +26,23 @@ class EmpleadoService:
     Reglas de negocio:
     - La identificación y el correo no se pueden repetir.
     - El rol asignado debe existir y no puede ser "Cliente".
-    - El administrador NO escribe la contraseña: el sistema genera una contraseña temporal,
-      se la envía al correo del empleado y él debe crear la suya al entrar la primera vez.
-      Primero se envía el correo: si no se puede enviar, el empleado no se crea.
-    - "Reenviar acceso" genera otra contraseña temporal (cierra sus sesiones abiertas).
+    - El administrador NO escribe la contraseña: al crear el empleado el sistema le envía al correo
+      un enlace para ACTIVAR su cuenta, donde él crea su propia contraseña (igual que el cliente).
+      Mientras no la active, la cuenta queda "Invitado" y no puede iniciar sesión.
+    - "Reenviar acceso" envía otro enlace (anula el anterior); si ya tenía contraseña se le quita
+      y se cierran sus sesiones abiertas.
     - Los empleados NUNCA se eliminan (el histórico laboral se conserva por ley):
       solo se cambian a Inactivo y se pueden volver a activar.
     - Nadie se puede inactivar a sí mismo.
     """
 
-    def __init__(self, repo: IEmpleadoRepository, correo: IEmailService, verificador: IVerificadorCorreo):
+    def __init__(self, repo: IEmpleadoRepository, correo: IEmailService, verificador: IVerificadorCorreo,
+                 invitar: Callable[[str, bool], None] | None = None):
         self.repo = repo
         self.correo = correo
         self.verificador = verificador
+        # Envía el enlace de activación (AuthService.invitar_empleado): (id_empleado, es_nuevo)
+        self.invitar = invitar
 
     # ------------------------------------------------------------------ validaciones
     @staticmethod
@@ -92,14 +99,16 @@ class EmpleadoService:
 
     def crear(self, datos: dict) -> Empleado:
         datos = self._normalizar(datos)
-        datos.pop("contrasena", None)
+        datos.pop("contrasena", None)       # sin contraseña: el empleado la crea al activar su cuenta
         self._validar(datos)
-        temporal = generar_contrasena_temporal()
-        datos["contrasena_hash"] = encriptar(temporal)
-        datos["debe_cambiar_contrasena"] = True
-        # El correo va primero: si no se puede enviar, no se crea nada (los empleados no se borran)
-        self.correo.enviar_acceso_empleado(datos["correo"], datos["nombre"], temporal, es_nuevo=True)
-        return self.repo.crear(datos)
+        empleado = self.repo.crear(datos)
+        try:
+            self.invitar(empleado.id, True)
+        except ServicioNoDisponibleError as e:
+            raise ServicioNoDisponibleError(
+                f"El empleado {empleado.id} quedó registrado, pero no se pudo enviar el correo para activar "
+                f"su cuenta ({e}). Usa «Reenviar acceso» cuando el correo funcione.") from e
+        return self.obtener(empleado.id)
 
     def actualizar(self, id_empleado: str, datos: dict) -> Empleado:
         actual = self.obtener(id_empleado)  # lanza 404 si no existe
@@ -109,15 +118,13 @@ class EmpleadoService:
         return self.repo.actualizar(id_empleado, datos)
 
     def reenviar_acceso(self, id_empleado: str) -> Empleado:
-        """Genera otra contraseña temporal y la envía al correo (si el correo falla, no cambia nada)."""
+        """Envía otro enlace para activar la cuenta (si ya tenía contraseña, se le quita)."""
         empleado = self.obtener(id_empleado)
         if empleado.estado != "Activo":
             raise ConflictError("El empleado está Inactivo: actívelo antes de enviarle el acceso.")
         if not empleado.correo:
             raise ValidacionError("El empleado no tiene correo registrado.")
-        temporal = generar_contrasena_temporal()
-        self.correo.enviar_acceso_empleado(empleado.correo, empleado.nombre, temporal, es_nuevo=False)
-        self.repo.asignar_contrasena_temporal(id_empleado, encriptar(temporal))
+        self.invitar(id_empleado, False)
         return self.obtener(id_empleado)
 
     def cambiar_estado(self, id_empleado: str, estado: str, id_usuario: str | None = None) -> Empleado:

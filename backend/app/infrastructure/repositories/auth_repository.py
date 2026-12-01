@@ -17,7 +17,9 @@ _SQL_USUARIOS = """
                us.telefono, us.direccion, us.documento, us.tipo_documento,
                c.nombre_contacto, c.tipo_telefono,
                COALESCE(e.debe_cambiar_contrasena, FALSE) AS debe_cambiar_contrasena,
-               us.id_usuario, us.estado_cuenta, us.fecha_invitacion
+               us.id_usuario, us.estado_cuenta, us.fecha_invitacion,
+               us.version_terminos AS version_terminos_aceptada,
+               (SELECT t.version FROM tb_terminos t WHERE t.vigente) AS version_terminos_vigente
           FROM tb_usuarios us
           LEFT JOIN empleados e ON e.id_empleados = us.id_empleado
           LEFT JOIN tb_clientes c ON c.nit = us.nit_cliente
@@ -38,15 +40,35 @@ class AuthRepository(IAuthRepository):
 
     # ------------------------------------------------------------------ Usuarios
     def _con_permisos(self, fila) -> Usuario:
-        permisos = []
+        """Carga los permisos del rol y sus privilegios. Un permiso sin filas en
+        rol_x_permiso_x_privilegio (asignado antes de que existieran los privilegios)
+        queda con todos, para que funcione igual que antes."""
+        privilegios: dict[str, list[str]] = {}
         if fila["id_rol"]:
-            permisos = self.db.execute(
-                text("""SELECT p.descripcion FROM rol_x_permiso rp
+            filas = self.db.execute(
+                text("""SELECT p.descripcion AS permiso, pr.descripcion AS privilegio
+                          FROM rol_x_permiso rp
                           JOIN permisos p ON p.id_permiso = rp.id_permiso
-                         WHERE rp.id_rol = :rol ORDER BY p.descripcion"""),
+                          LEFT JOIN rol_x_permiso_x_privilegio x
+                                 ON x.id_rol = rp.id_rol AND x.id_permiso = rp.id_permiso
+                          LEFT JOIN privilegios pr ON pr.id_privilegio = x.id_privilegio
+                         WHERE rp.id_rol = :rol
+                         ORDER BY p.descripcion, pr.id_privilegio"""),
                 {"rol": fila["id_rol"]},
-            ).scalars().all()
-        return Usuario(**fila, permisos=list(permisos))
+            ).mappings().all()
+            todos = None
+            for f in filas:
+                lista = privilegios.setdefault(f["permiso"], [])
+                if f["privilegio"]:
+                    lista.append(f["privilegio"])
+            for permiso, lista in privilegios.items():
+                if not lista:
+                    if todos is None:
+                        todos = list(self.db.execute(
+                            text("SELECT descripcion FROM privilegios ORDER BY id_privilegio")
+                        ).scalars())
+                    privilegios[permiso] = list(todos)
+        return Usuario(**fila, permisos=list(privilegios), privilegios=privilegios)
 
     def buscar_por_correo(self, correo: str) -> Usuario | None:
         fila = self.db.execute(
@@ -136,7 +158,7 @@ class AuthRepository(IAuthRepository):
         self.db.commit()
         return version
 
-    # ------------------------------------------------------------------ Invitación de clientes
+    # ------------------------------------------------------------------ Invitación (empleados y clientes)
     def marcar_invitado(self, id_usuario: str) -> datetime:
         """Cuenta "Invitado" con la fecha de la invitación (una invitación nueva anula la anterior)."""
         fecha = self.db.execute(
@@ -149,19 +171,60 @@ class AuthRepository(IAuthRepository):
         self.db.commit()
         return fecha
 
-    def activar_cliente(self, nit: str, contrasena_hash: str) -> None:
-        """Guarda la contraseña del cliente (la cuenta pasa sola a "Activa") y la aceptación de datos."""
+    def activar_cuenta(self, tipo: TipoUsuario, id_usuario: str, contrasena_hash: str) -> None:
+        """Guarda la contraseña que el usuario creó desde el enlace (la cuenta pasa sola a "Activa"
+        por el trigger de tb_usuarios) y la aceptación del tratamiento de datos."""
+        tabla, columna = _TABLAS[tipo]
+        extra = ", debe_cambiar_contrasena = FALSE" if tipo == "Empleado" else ""
         self.db.execute(
-            text("""UPDATE tb_clientes
-                        SET contrasena = :hash, version_token = version_token + 1
-                      WHERE nit = :nit AND contrasena IS NULL"""),
-            {"hash": contrasena_hash, "nit": nit},
+            text(f"""UPDATE {tabla}
+                        SET contrasena = :hash, version_token = version_token + 1{extra}
+                      WHERE {columna} = :id AND contrasena IS NULL"""),
+            {"hash": contrasena_hash, "id": id_usuario},
+        )
+        columna_usuarios = "id_empleado" if tipo == "Empleado" else "nit_cliente"
+        self.db.execute(
+            text(f"""UPDATE tb_usuarios
+                        SET acepto_tratamiento_datos = TRUE, fecha_aceptacion_datos = now()
+                      WHERE {columna_usuarios} = :id"""),
+            {"id": id_usuario},
+        )
+        self.db.commit()
+
+    def activar_cliente(self, nit: str, contrasena_hash: str) -> None:
+        self.activar_cuenta("Cliente", nit, contrasena_hash)
+
+    def quitar_contrasena(self, tipo: TipoUsuario, id_usuario: str) -> None:
+        """Deja la cuenta sin contraseña (pendiente de activar) y cierra sus sesiones abiertas.
+        Se usa cuando el administrador le reenvía el acceso a un empleado."""
+        tabla, columna = _TABLAS[tipo]
+        self.db.execute(
+            text(f"""UPDATE {tabla}
+                        SET contrasena = NULL, version_token = version_token + 1
+                      WHERE {columna} = :id"""),
+            {"id": id_usuario},
+        )
+        self.db.commit()
+
+    # ------------------------------------------------------------------ Términos y condiciones (CU_02.2.3)
+    def version_terminos_vigente(self) -> str | None:
+        return self.db.execute(text("SELECT version FROM tb_terminos WHERE vigente")).scalar()
+
+    def aceptar_terminos(self, id_usuario: str, version: str) -> None:
+        """Guarda la prueba de la aceptación (usuario, fecha y hora, versión) y la deja como la vigente del usuario."""
+        self.db.execute(
+            text("""INSERT INTO tb_aceptaciones_terminos (id_usuario, version)
+                    VALUES (:u, :v)
+                    ON CONFLICT (id_usuario, version) DO NOTHING"""),
+            {"u": id_usuario, "v": version},
         )
         self.db.execute(
             text("""UPDATE tb_usuarios
-                        SET acepto_tratamiento_datos = TRUE, fecha_aceptacion_datos = now()
-                      WHERE nit_cliente = :nit"""),
-            {"nit": nit},
+                        SET version_terminos = :v,
+                            acepto_tratamiento_datos = TRUE,
+                            fecha_aceptacion_datos = now()
+                      WHERE id_usuario = :u"""),
+            {"u": id_usuario, "v": version},
         )
         self.db.commit()
 

@@ -50,3 +50,18 @@ class IAuthRepository(ABC):
 
     @abstractmethod
     def activar_cliente(self, nit: str, contrasena_hash: str) -> None: ...
+
+    @abstractmethod
+    def activar_cuenta(self, tipo: TipoUsuario, id_usuario: str, contrasena_hash: str) -> None: ...
+
+    @abstractmethod
+    def quitar_contrasena(self, tipo: TipoUsuario, id_usuario: str) -> None: ...
+
+    # ----- Términos y condiciones (CU_02.2.3) -----
+    @abstractmethod
+    def version_terminos_vigente(self) -> str | None:
+        """La versión publicada hoy (None si no hay ninguna)."""
+
+    @abstractmethod
+    def aceptar_terminos(self, id_usuario: str, version: str) -> None:
+        """Guarda la prueba (usuario, fecha y hora, versión) y la versión aceptada del usuario."""

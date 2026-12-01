@@ -1,1278 +1,460 @@
-
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Eye, Pencil, Power, Trash2, KeyRound } from 'lucide-react';
 import { toast } from 'sonner';
-import {
-  Box,
-  Typography,
-  TextField,
-  InputAdornment,
-  IconButton,
-  Button,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
-  Paper,
-  Chip,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
-  Checkbox,
-  FormControlLabel,
-  Collapse,
-  Switch,
-} from '@mui/material';
-
-import SearchIcon from '@mui/icons-material/Search';
-import AddIcon from '@mui/icons-material/Add';
-import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
-import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
-import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
-import CloseIcon from '@mui/icons-material/Close';
-import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
+import { exportarExcel, subtituloExportacion } from '../../../shared/utils/excel';
 
 import { mensajeError } from '../../../shared/utils/api';
-import { rolService, type Permiso, type Rol } from '../services/rolService';
+import { EstadoSelect } from '../../../shared/components/EstadoSelect';
+import {
+  rolService,
+  type AsignacionPrivilegios,
+  type EstadoRol,
+  type Permiso,
+  type Privilegio,
+  type Rol,
+} from '../services/rolService';
+import {
+  GOLD, SUCCESS, DANGER, FONT,
+  tema, estiloInput, coincide, useAutoRefresco,
+  IdBadge, Pill, ActionCircleBtn, TableShell, FilaMensaje, Modal, Field, ModuleHeader, Paginacion, ConfirmDialog,
+} from '../../produccion/components/ui';
 
 interface RolesViewProps {
   dark?: boolean;
 }
 
-interface RoleData {
-  id: string;
-  description: string;
-  permissionsList: string[]; // IDs de los permisos asignados
-  isActive: boolean;
+const POR_PAGINA = 8;
+
+/** El rol Administrador no se puede eliminar, inactivar ni renombrar (reglas del backend). */
+const esRolAdmin = (rol: Pick<Rol, 'descripcion'>) =>
+  ['admin', 'administrador'].includes(rol.descripcion.trim().toLowerCase());
+
+/** { id_permiso: [id_privilegio, ...] } a partir de los permisos de un rol. */
+const asignacionDe = (rol: Rol): AsignacionPrivilegios =>
+  Object.fromEntries(rol.permisos.map((p) => [p.id, [...(p.privilegios ?? [])]]));
+
+// ==========================================
+// MATRIZ PERMISOS × PRIVILEGIOS
+// ==========================================
+interface MatrizPrivilegiosProps {
+  permisos: Permiso[];
+  privilegios: Privilegio[];
+  asignacion: AsignacionPrivilegios;
+  dark: boolean;
+  soloLectura?: boolean;
+  onToggle?: (idPermiso: string, idPrivilegio: string) => void;
+  onToggleFila?: (idPermiso: string) => void;
 }
 
-/** Convierte un rol de la API al formato que usa esta vista. */
-const aRoleData = (rol: Rol): RoleData => ({
-  id: rol.id,
-  description: rol.descripcion,
-  permissionsList: rol.permisos.map((p) => p.id),
-  isActive: rol.estado === 'Activo',
-});
-
-const esRolAdmin = (descripcion: string) =>
-  ['admin', 'administrador'].includes(descripcion.trim().toLowerCase());
-
-interface RoleRowProps {
-  row: RoleData;
-  allPermissions: Permiso[];
-  isDarkMode: boolean;
-  onEdit: (role: RoleData) => void;
-  onDelete: (role: RoleData) => void;
-  onToggleStatus: (id: string) => void;
-}
-
-function RoleRow({
-  row,
-  allPermissions,
-  isDarkMode,
-  onEdit,
-  onDelete,
-  onToggleStatus,
-}: RoleRowProps) {
-  const [openView, setOpenView] = useState(false);
-
-  const goldColor = '#D6A848';
-  const lightGoldBg = isDarkMode ? '#2A2514' : '#FCF7E8';
-  const borderCol = isDarkMode ? '#333333' : '#E0E0E0';
-  const textCol = isDarkMode ? '#FFFFFF' : '#111111';
-  const textSec = isDarkMode ? '#AAAAAA' : '#828282';
-
+/** Casilla nativa con color dorado y estado "a medias" (indeterminate). */
+const Casilla: React.FC<{
+  checked: boolean;
+  indeterminate?: boolean;
+  disabled?: boolean;
+  onChange?: () => void;
+  label: string;
+}> = ({ checked, indeterminate = false, disabled, onChange, label }) => {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (ref.current) ref.current.indeterminate = indeterminate; }, [indeterminate]);
   return (
-    <React.Fragment>
-      <TableRow
-        sx={{
-          '& > *': {
-            borderBottom: openView ? 'none' : `1px solid ${borderCol}`,
-          },
-        }}
-      >
-        <TableCell>
-          <Chip
-            label={row.id}
-            size="small"
-            sx={{
-              backgroundColor: lightGoldBg,
-              color: goldColor,
-              fontWeight: 'bold',
-              borderRadius: 1,
-              px: 0.5,
-            }}
-          />
-        </TableCell>
+    <input
+      ref={ref} type="checkbox" checked={checked} disabled={disabled} onChange={onChange} aria-label={label}
+      style={{ width: 16, height: 16, accentColor: GOLD, cursor: disabled ? 'default' : 'pointer', margin: 0 }}
+    />
+  );
+};
 
-        <TableCell>
-          <Typography
-            variant="body2"
-            sx={{ fontWeight: 'bold', color: textCol }}
-          >
-            {row.description}
-          </Typography>
-        </TableCell>
-
-        <TableCell>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-            <Switch
-              size="small"
-              checked={row.isActive}
-              onChange={() => onToggleStatus(row.id)}
-              sx={{
-                '& .MuiSwitch-switchBase.Mui-checked': {
-                  color: '#137333',
-                  '&:hover': {
-                    backgroundColor: 'rgba(19, 115, 51, 0.08)',
-                  },
-                },
-                '& .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track': {
-                  backgroundColor: '#137333',
-                },
-              }}
-            />
-
-            <Chip
-              label={row.isActive ? 'Activo' : 'Inactivo'}
-              size="small"
-              sx={{
-                backgroundColor: row.isActive
-                  ? isDarkMode
-                    ? '#0A2E1A'
-                    : '#E6F4EA'
-                  : isDarkMode
-                    ? '#3C1414'
-                    : '#FCE8E6',
-                color: row.isActive ? '#137333' : '#C5221F',
-                fontWeight: 'bold',
-                borderRadius: 4,
-                px: 1,
-                minWidth: '70px',
-              }}
-            />
-          </Box>
-        </TableCell>
-
-        <TableCell>
-          <Chip
-            label={`${row.permissionsList.length} módulos`}
-            size="small"
-            sx={{
-              backgroundColor: lightGoldBg,
-              color: goldColor,
-              fontWeight: 'bold',
-              borderRadius: 4,
-              px: 1,
-            }}
-          />
-        </TableCell>
-
-        <TableCell>
-          <Box sx={{ display: 'flex', flexDirection: 'row', gap: 1 }}>
-            <IconButton
-              size="small"
-              onClick={() => setOpenView(!openView)}
-              sx={{
-                border: `1px solid ${openView ? goldColor : '#4A90E2'}`,
-                backgroundColor: openView ? lightGoldBg : 'transparent',
-                padding: '4px',
-              }}
-            >
-              <VisibilityOutlinedIcon
-                sx={{
-                  fontSize: '1.2rem',
-                  color: openView ? goldColor : '#4A90E2',
-                }}
-              />
-            </IconButton>
-
-            <IconButton
-              size="small"
-              onClick={() => onEdit(row)}
-              sx={{
-                border: `1px solid ${goldColor}`,
-                padding: '4px',
-              }}
-            >
-              <EditOutlinedIcon
-                sx={{
-                  fontSize: '1.2rem',
-                  color: isDarkMode ? '#CCC' : '#555',
-                }}
-              />
-            </IconButton>
-
-            <IconButton
-              size="small"
-              onClick={() => onDelete(row)}
-              sx={{
-                border: `1px solid ${goldColor}`,
-                padding: '4px',
-              }}
-            >
-              <DeleteOutlinedIcon
-                sx={{
-                  fontSize: '1.2rem',
-                  color: isDarkMode ? '#CCC' : '#555',
-                }}
-              />
-            </IconButton>
-          </Box>
-        </TableCell>
-      </TableRow>
-
-      <TableRow>
-        <TableCell
-          style={{
-            paddingBottom: 0,
-            paddingTop: 0,
-            border: 0,
-          }}
-          colSpan={5}
-        >
-          <Collapse in={openView} timeout="auto" unmountOnExit>
-            <Box
-              sx={{
-                p: 3,
-                mb: 2,
-                backgroundColor: isDarkMode ? '#1E1E1E' : '#FAFAFA',
-                border: `1px solid ${borderCol}`,
-                borderRadius: 2,
-              }}
-            >
-              <Typography
-                variant="subtitle1"
-                sx={{
-                  fontWeight: 'bold',
-                  color: goldColor,
-                  mb: 2,
-                }}
-              >
-                Detalles del Rol
-              </Typography>
-
-              <Box sx={{ display: 'flex', gap: 3, mb: 3 }}>
-                <Box sx={{ flex: 1 }}>
-                  <Typography
-                    variant="caption"
-                    sx={{
-                      fontWeight: 'bold',
-                      color: textSec,
-                      mb: 1,
-                      display: 'block',
-                    }}
-                  >
-                    ID DEL ROL
-                  </Typography>
-
-                  <TextField
-                    fullWidth
-                    size="small"
-                    value={row.id}
-                    disabled
-                    sx={{
-                      backgroundColor: isDarkMode ? '#2A2A2A' : '#EAEAEA',
-                      input: {
-                        color: textCol,
-                        fontWeight: 'bold',
-                      },
-                    }}
-                  />
-                </Box>
-
-                <Box sx={{ flex: 1 }}>
-                  <Typography
-                    variant="caption"
-                    sx={{
-                      fontWeight: 'bold',
-                      color: textSec,
-                      mb: 1,
-                      display: 'block',
-                    }}
-                  >
-                    DESCRIPCIÓN
-                  </Typography>
-
-                  <TextField
-                    fullWidth
-                    size="small"
-                    value={row.description}
-                    disabled
-                    sx={{
-                      backgroundColor: isDarkMode ? '#2A2A2A' : '#EAEAEA',
-                      input: {
-                        color: textCol,
-                        fontWeight: 'bold',
-                      },
-                    }}
-                  />
-                </Box>
-
-                <Box sx={{ flex: 1 }}>
-                  <Typography
-                    variant="caption"
-                    sx={{
-                      fontWeight: 'bold',
-                      color: textSec,
-                      mb: 1,
-                      display: 'block',
-                    }}
-                  >
-                    ESTADO
-                  </Typography>
-
-                  <TextField
-                    fullWidth
-                    size="small"
-                    value={row.isActive ? 'Activo' : 'Inactivo'}
-                    disabled
-                    sx={{
-                      backgroundColor: isDarkMode ? '#2A2A2A' : '#EAEAEA',
-                      input: {
-                        color: row.isActive ? '#137333' : '#C5221F',
-                        fontWeight: 'bold',
-                      },
-                    }}
-                  />
-                </Box>
-              </Box>
-
-              <Box
-                sx={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 1,
-                  mb: 2,
-                }}
-              >
-                <Box
-                  sx={{
-                    width: '4px',
-                    height: '18px',
-                    backgroundColor: goldColor,
-                    borderRadius: '2px',
-                  }}
-                />
-
-                <Typography
-                  variant="subtitle2"
-                  sx={{ color: goldColor, fontWeight: 'bold' }}
-                >
-                  PERMISOS ASIGNADOS
-                </Typography>
-              </Box>
-
-              <Box
-                sx={{
-                  display: 'grid',
-                  gridTemplateColumns: '1fr 1fr',
-                  border: `1px solid ${borderCol}`,
-                  borderRadius: 2,
-                  backgroundColor: isDarkMode ? '#121212' : '#FFFFFF',
-                  overflow: 'hidden',
-                }}
-              >
-                {allPermissions.map((perm, index) => {
-                  const hasPerm = row.permissionsList.includes(perm.id);
-
-                  return (
-                    <Box
-                      key={perm.id}
-                      sx={{
-                        p: 1.5,
-                        borderBottom:
-                          index < allPermissions.length - 2
-                            ? `1px solid ${borderCol}`
-                            : 'none',
-                        borderRight:
-                          index % 2 === 0
-                            ? `1px solid ${borderCol}`
-                            : 'none',
-                        opacity: hasPerm ? 1 : 0.4,
-                      }}
-                    >
-                      <FormControlLabel
-                        control={
-                          <Checkbox
-                            size="small"
-                            checked={hasPerm}
-                            disabled
-                            sx={{
-                              color: borderCol,
-                              '&.Mui-checked': { color: goldColor },
-                            }}
-                          />
-                        }
-                        label={
-                          <Typography
-                            variant="body2"
-                            sx={{
-                              fontWeight: 'bold',
-                              color: isDarkMode ? '#CCC' : '#555',
-                            }}
-                          >
-                            {perm.descripcion}
-                          </Typography>
-                        }
-                        sx={{ margin: 0 }}
-                      />
-                    </Box>
-                  );
-                })}
-              </Box>
-            </Box>
-          </Collapse>
-        </TableCell>
-      </TableRow>
-    </React.Fragment>
+/** Un permiso por fila y un privilegio (Ver, Crear, Editar, Eliminar) por columna. */
+function MatrizPrivilegios({
+  permisos, privilegios, asignacion, dark, soloLectura = false, onToggle, onToggleFila,
+}: MatrizPrivilegiosProps) {
+  const t = tema(dark);
+  const celda: React.CSSProperties = { padding: '8px 12px', borderBottom: `1px solid ${t.border}` };
+  const encabezado: React.CSSProperties = {
+    ...celda, textTransform: 'uppercase', fontSize: 10, fontWeight: 700, color: GOLD, letterSpacing: '0.05em',
+    whiteSpace: 'nowrap', borderBottom: `2px solid ${GOLD}`,
+  };
+  return (
+    <div style={{ borderRadius: 12, overflowX: 'auto', border: `1px solid ${t.border}`, background: t.cardBg }}>
+      <table style={{ width: '100%', borderCollapse: 'collapse', fontFamily: FONT }}>
+        <thead>
+          <tr style={{ background: dark ? '#252525' : '#FAFAFA' }}>
+            <th style={{ ...encabezado, textAlign: 'left' }}>Permiso</th>
+            {privilegios.map((pr) => <th key={pr.id} style={{ ...encabezado, textAlign: 'center', width: 76 }}>{pr.descripcion}</th>)}
+            {!soloLectura && <th style={{ ...encabezado, textAlign: 'center', width: 76 }}>Todos</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {permisos.map((perm) => {
+            const marcados = asignacion[perm.id] ?? [];
+            const completo = privilegios.length > 0 && marcados.length === privilegios.length;
+            return (
+              <tr key={perm.id} style={{ opacity: soloLectura && marcados.length === 0 ? 0.4 : 1 }}>
+                <td style={{ ...celda, fontSize: 13, fontWeight: 600, color: t.fg }}>{perm.descripcion}</td>
+                {privilegios.map((pr) => (
+                  <td key={pr.id} style={{ ...celda, textAlign: 'center' }}>
+                    <Casilla checked={marcados.includes(pr.id)} disabled={soloLectura}
+                      onChange={() => onToggle?.(perm.id, pr.id)} label={`${pr.descripcion} en ${perm.descripcion}`} />
+                  </td>
+                ))}
+                {!soloLectura && (
+                  <td style={{ ...celda, textAlign: 'center' }}>
+                    <Casilla checked={completo} indeterminate={marcados.length > 0 && !completo}
+                      onChange={() => onToggleFila?.(perm.id)} label={`Todos los privilegios en ${perm.descripcion}`} />
+                  </td>
+                )}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
-// ================= VISTA PRINCIPAL =================
-
+// ==========================================
+// VISTA PRINCIPAL
+// ==========================================
 export default function RolesView({ dark = false }: RolesViewProps) {
-  const isDarkMode = !!dark;
+  const t = tema(dark);
 
-  const [rows, setRows] = useState<RoleData[]>([]);
-  const [allPermissions, setAllPermissions] = useState<Permiso[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [searchTerm, setSearchTerm] = useState('');
+  const [roles, setRoles] = useState<Rol[]>([]);
+  const [permisos, setPermisos] = useState<Permiso[]>([]);
+  const [privilegios, setPrivilegios] = useState<Privilegio[]>([]);
+  const [cargando, setCargando] = useState(true);
 
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [editingRole, setEditingRole] = useState<RoleData | null>(null);
+  const [busqueda, setBusqueda] = useState('');
+  const [filtroEstado, setFiltroEstado] = useState<'' | EstadoRol>('');
+  const [pagina, setPagina] = useState(1);
+
+  // Formulario (crear / editar)
+  const [modal, setModal] = useState<{ rol: Rol | null } | null>(null);
   const [formDesc, setFormDesc] = useState('');
-  const [formPerms, setFormPerms] = useState<string[]>([]);
-  const [formIsActive, setFormIsActive] = useState(true);
+  const [formPerms, setFormPerms] = useState<AsignacionPrivilegios>({});
+  // Campos tocados: el error aparece apenas se escribe o se marca algo (validación en vivo)
+  const [tocados, setTocados] = useState<{ nombre?: boolean; permisos?: boolean }>({});
+  const [guardando, setGuardando] = useState(false);
 
-  const [adminAlertOpen, setAdminAlertOpen] = useState(false);
-  const [currentPage, setCurrentPage] = useState(1);
+  // Otras ventanas
+  const [detalle, setDetalle] = useState<Rol | null>(null);
+  const [cambioEstado, setCambioEstado] = useState<{ rol: Rol; nuevo: EstadoRol } | null>(null);
+  const [confirmEliminar, setConfirmEliminar] = useState<Rol | null>(null);
+  const [procesando, setProcesando] = useState(false);
 
-  const goldColor = '#D6A848';
-  const lightGoldBg = isDarkMode ? '#2A2514' : '#FCF7E8';
-  const bgMain = isDarkMode ? '#121212' : '#F8F9FA';
-  const paperBg = isDarkMode ? '#1E1E1E' : '#FFFFFF';
-  const borderCol = isDarkMode ? '#333333' : '#E0E0E0';
-  const textCol = isDarkMode ? '#FFFFFF' : '#111111';
-  const textSec = isDarkMode ? '#AAAAAA' : '#828282';
-
-  const itemsPerPage = 5;
-
-  const cargarDatos = async () => {
-    setLoading(true);
+  const cargar = useCallback(async (silencioso = false) => {
+    if (!silencioso) setCargando(true);
     try {
-      const [roles, permisos] = await Promise.all([
-        rolService.listar(),
-        rolService.listarPermisos(),
+      const [listaRoles, listaPermisos, listaPrivilegios] = await Promise.all([
+        rolService.listar(), rolService.listarPermisos(), rolService.listarPrivilegios(),
       ]);
-      setRows(roles.map(aRoleData));
-      setAllPermissions(permisos);
+      setRoles(listaRoles);
+      setPermisos(listaPermisos);
+      setPrivilegios(listaPrivilegios);
     } catch (e) {
-      toast.error(mensajeError(e));
+      if (!silencioso) toast.error(mensajeError(e));
     } finally {
-      setLoading(false);
+      if (!silencioso) setCargando(false);
     }
-  };
-
-  useEffect(() => {
-    cargarDatos();
   }, []);
 
-  const handleOpenAdd = () => {
-    setEditingRole(null);
+  useEffect(() => { cargar(); }, [cargar]);
+  useAutoRefresco(() => { if (!modal) cargar(true); });
+
+  const nombrePrivilegio = useMemo(
+    () => Object.fromEntries(privilegios.map((pr) => [pr.id, pr.descripcion])), [privilegios]);
+
+  /** "Gestionar clientes: Ver, Crear" por cada permiso del rol (para buscar y exportar). */
+  const resumenPermisos = useCallback((rol: Rol) => rol.permisos.map((p) =>
+    `${p.descripcion}: ${(p.privilegios ?? []).map((id) => nombrePrivilegio[id] ?? id).join(', ')}`), [nombrePrivilegio]);
+
+  // ---------- Formulario ----------
+  const abrirNuevo = () => {
     setFormDesc('');
-    setFormPerms([]);
-    setFormIsActive(true);
-    setIsModalOpen(true);
+    setFormPerms({});
+    setTocados({});
+    setModal({ rol: null });
   };
 
-  const handleOpenEdit = (role: RoleData) => {
-    setEditingRole(role);
-    setFormDesc(role.description);
-    setFormPerms([...role.permissionsList]);
-    setFormIsActive(role.isActive);
-    setIsModalOpen(true);
+  const abrirEditar = (rol: Rol) => {
+    setFormDesc(rol.descripcion);
+    setFormPerms(asignacionDe(rol));
+    setTocados({});
+    setModal({ rol });
   };
 
-  const handleCloseModal = () => {
-    setIsModalOpen(false);
-    setEditingRole(null);
-    setFormDesc('');
-    setFormPerms([]);
-    setFormIsActive(true);
-  };
+  // Ver es la base: al marcar Crear, Editar o Eliminar se marca Ver; al quitar Ver se quita todo el permiso
+  const idVer = privilegios.find((pr) => pr.descripcion === 'Ver')?.id;
+  const ordenar = (lista: string[]) => privilegios.map((pr) => pr.id).filter((id) => lista.includes(id));
 
-  const handleTogglePermission = (perm: string) => {
-    setFormPerms((prev) =>
-      prev.includes(perm)
-        ? prev.filter((p) => p !== perm)
-        : [...prev, perm]
-    );
-  };
-
-  const handleToggleAll = () => {
-    if (formPerms.length === allPermissions.length) {
-      setFormPerms([]);
-    } else {
-      setFormPerms(allPermissions.map((p) => p.id));
-    }
-  };
-
-  const handleToggleStatus = async (id: string) => {
-    const role = rows.find((r) => r.id === id);
-    if (!role) return;
-    try {
-      const actualizado = await rolService.cambiarEstado(
-        id,
-        role.isActive ? 'Inactivo' : 'Activo'
-      );
-      setRows((prev) =>
-        prev.map((r) => (r.id === id ? aRoleData(actualizado) : r))
-      );
-      toast.success(`Rol ${actualizado.estado.toLowerCase()}`);
-    } catch (e) {
-      toast.error(mensajeError(e));
-    }
-  };
-
-  const handleSaveRole = async () => {
-    if (!formDesc.trim() || formPerms.length === 0 || saving) return;
-
-    const datos = {
-      descripcion: formDesc.trim(),
-      estado: formIsActive ? ('Activo' as const) : ('Inactivo' as const),
-      permisos: formPerms,
-    };
-
-    setSaving(true);
-    try {
-      if (editingRole) {
-        const actualizado = await rolService.actualizar(editingRole.id, datos);
-        setRows((prev) =>
-          prev.map((r) => (r.id === editingRole.id ? aRoleData(actualizado) : r))
-        );
-        toast.success('Rol actualizado correctamente');
+  const togglePrivilegio = (idPermiso: string, idPrivilegio: string) => {
+    setTocados((tc) => ({ ...tc, permisos: true }));
+    setFormPerms((prev) => {
+      const actuales = prev[idPermiso] ?? [];
+      let nuevos: string[];
+      if (actuales.includes(idPrivilegio)) {
+        nuevos = idPrivilegio === idVer ? [] : actuales.filter((id) => id !== idPrivilegio);
       } else {
-        const nuevo = await rolService.crear(datos);
-        setRows((prev) => [...prev, aRoleData(nuevo)]);
-        setCurrentPage(Math.ceil((rows.length + 1) / itemsPerPage));
-        toast.success('Rol creado correctamente');
+        nuevos = [...actuales, idPrivilegio];
+        if (idVer && !nuevos.includes(idVer)) nuevos.push(idVer);
       }
-      handleCloseModal();
-    } catch (e) {
-      toast.error(mensajeError(e));
-    } finally {
-      setSaving(false);
-    }
+      const resto = { ...prev };
+      delete resto[idPermiso];
+      return nuevos.length ? { ...resto, [idPermiso]: ordenar(nuevos) } : resto;
+    });
   };
 
-  const handleDeleteRoleAttempt = async (role: RoleData) => {
-    if (esRolAdmin(role.description)) {
-      setAdminAlertOpen(true);
+  const toggleFila = (idPermiso: string) => {
+    setTocados((tc) => ({ ...tc, permisos: true }));
+    setFormPerms((prev) => {
+      const completo = (prev[idPermiso] ?? []).length === privilegios.length;
+      const resto = { ...prev };
+      delete resto[idPermiso];
+      return completo ? resto : { ...resto, [idPermiso]: privilegios.map((pr) => pr.id) };
+    });
+  };
+
+  const totalCasillas = permisos.length * privilegios.length;
+  const casillasMarcadas = Object.values(formPerms).reduce((n, lista) => n + lista.length, 0);
+  const permisosMarcados = Object.keys(formPerms).length;
+
+  const toggleTodos = () => {
+    setTocados((tc) => ({ ...tc, permisos: true }));
+    if (casillasMarcadas === totalCasillas) setFormPerms({});
+    else setFormPerms(Object.fromEntries(permisos.map((p) => [p.id, privilegios.map((pr) => pr.id)])));
+  };
+
+  // ---------- Validación en vivo (las mismas reglas del backend) ----------
+  const nombreLimpio = formDesc.trim();
+  const errorNombre = !nombreLimpio ? 'Escribe el nombre del rol.'
+    : nombreLimpio.length < 3 ? 'El nombre debe tener al menos 3 caracteres.'
+    : roles.some((r) => r.id !== modal?.rol?.id && r.descripcion.trim().toLowerCase() === nombreLimpio.toLowerCase())
+      ? 'Ya existe un rol con ese nombre.'
+      : null;
+  const errorPermisos = permisosMarcados === 0 ? 'Selecciona al menos un permiso con un privilegio.' : null;
+  const errorNombreVisible = tocados.nombre ? errorNombre : null;
+  const errorPermisosVisible = tocados.permisos ? errorPermisos : null;
+
+  const guardar = async () => {
+    if (!modal || guardando) return;
+    if (errorNombre || errorPermisos) {
+      setTocados({ nombre: true, permisos: true });
+      toast.error('Revisa los campos marcados en rojo.');
       return;
     }
-
-    if (!window.confirm(`¿Seguro deseas eliminar el rol ${role.description}?`)) return;
-
+    const datos = {
+      descripcion: formDesc.trim(),
+      permisos: Object.entries(formPerms).map(([id, lista]) => ({ id, privilegios: lista })),
+    };
+    setGuardando(true);
     try {
-      await rolService.eliminar(role.id);
-      setRows((prev) => prev.filter((r) => r.id !== role.id));
-      toast.success('Rol eliminado');
+      if (modal.rol) {
+        await rolService.actualizar(modal.rol.id, datos);
+        toast.success('Rol actualizado correctamente.');
+      } else {
+        await rolService.crear({ ...datos, estado: 'Activo' });
+        toast.success('Rol creado correctamente.');
+      }
+      setModal(null);
+      await cargar(true);
     } catch (e) {
-      toast.error(mensajeError(e));
+      toast.error(mensajeError(e), { duration: 8000 });
+    } finally {
+      setGuardando(false);
     }
   };
 
-  const filteredRows = rows.filter(
-    (r) =>
-      r.description.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      r.id.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  // ---------- Inactivar / activar y eliminar (siempre con confirmación) ----------
+  const ejecutar = async (accion: () => Promise<unknown>, ok: string, cerrar: () => void) => {
+    setProcesando(true);
+    try {
+      await accion();
+      toast.success(ok);
+      cerrar();
+      await cargar(true);
+    } catch (e) {
+      toast.error(mensajeError(e), { duration: 8000 });
+    } finally {
+      setProcesando(false);
+    }
+  };
 
-  const totalPages = Math.ceil(filteredRows.length / itemsPerPage);
-  const safePage = Math.min(currentPage, Math.max(totalPages, 1));
-  const indexOfLastItem = safePage * itemsPerPage;
-  const indexOfFirstItem = indexOfLastItem - itemsPerPage;
-  const currentRows = filteredRows.slice(
-    indexOfFirstItem,
-    indexOfLastItem
-  );
+  // ---------- Búsqueda (por cualquier dato del rol), filtro y paginación ----------
+  const filtrados = useMemo(() => roles
+    .filter((r) => !filtroEstado || r.estado === filtroEstado)
+    .filter((r) => coincide(busqueda, [
+      r.id, r.descripcion, r.estado, `${r.permisos.length} módulos`, ...resumenPermisos(r),
+    ])), [roles, busqueda, filtroEstado, resumenPermisos]);
+
+  useEffect(() => { setPagina(1); }, [busqueda, filtroEstado]);
+  const totalPaginas = Math.max(1, Math.ceil(filtrados.length / POR_PAGINA));
+  const visibles = filtrados.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
+
+  /** Exporta los roles de la tabla (con la búsqueda y el filtro aplicados, todas las páginas). */
+  const descargarExcel = () => exportarExcel({
+    archivo: 'roles', hoja: 'Roles', titulo: 'Roles y permisos',
+    subtitulo: subtituloExportacion(busqueda, filtrados.length) + (filtroEstado ? ` · Estado: ${filtroEstado}` : ''),
+    filas: filtrados,
+    columnas: [
+      { titulo: 'ID', valor: (r) => r.id },
+      { titulo: 'Rol', valor: (r) => r.descripcion },
+      { titulo: 'Estado', valor: (r) => r.estado },
+      { titulo: 'Módulos', valor: (r) => r.permisos.length },
+      { titulo: 'Permisos y privilegios', valor: (r) => resumenPermisos(r).join(' · '), ancho: 80 },
+    ],
+  });
+
+  const celda: React.CSSProperties = { padding: '12px 14px' };
 
   return (
-    <Box
-      sx={{
-        minHeight: '100vh',
-        backgroundColor: bgMain,
-        color: textCol,
-        transition: 'background-color 0.3s ease',
-      }}
-    >
-      <Box sx={{ p: 4, maxWidth: '1200px', margin: '0 auto' }}>
-        {/* CABECERA */}
-        <Box
-          sx={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            mb: 3,
-            gap: 2,
-            flexWrap: 'wrap',
-          }}
-        >
-          <Box>
-            <Typography
-              variant="h4"
-              sx={{ mb: 0.5, color: textCol, fontWeight: 800 }}
-            >
-              Roles
-            </Typography>
+    <div style={{ backgroundColor: t.bg, color: t.fg, minHeight: '100vh', padding: 24, fontFamily: FONT }}>
+      <ModuleHeader
+        title="Roles"
+        subtitle="Define qué puede ver y hacer cada rol en cada módulo del sistema."
+        search={busqueda}
+        onSearch={setBusqueda}
+        onAdd={abrirNuevo}
+        addLabel="Nuevo rol"
+        dark={dark}
+        extra={
+          <select value={filtroEstado} onChange={(e) => setFiltroEstado(e.target.value as '' | EstadoRol)}
+            style={estiloInput(dark, { width: 160, padding: '8px 10px' })}>
+            <option value="">Todos los estados</option>
+            <option value="Activo">Activo</option>
+            <option value="Inactivo">Inactivo</option>
+          </select>
+        }
+        excel={{ onClick: descargarExcel, cantidad: filtrados.length }}
+      />
 
-            <Typography variant="body2" sx={{ color: textSec }}>
-              Roles del sistema con permisos asignados
-            </Typography>
-          </Box>
+      <TableShell headers={['ID', 'Rol', 'Permisos', 'Estado', 'Acciones']} dark={dark}>
+        {cargando || visibles.length === 0 ? (
+          <FilaMensaje colSpan={5} dark={dark} cargando={cargando}
+            texto={roles.length === 0 ? 'Todavía no hay roles registrados.' : 'No se encontraron roles con ese filtro.'} />
+        ) : visibles.map((r) => {
+          const admin = esRolAdmin(r);
+          return (
+            <tr key={r.id} style={{ borderBottom: `1px solid ${t.border}` }}>
+              <td style={celda}><IdBadge id={r.id} /></td>
+              <td style={{ ...celda, fontSize: 13, fontWeight: 700 }}>{r.descripcion}</td>
+              <td style={celda}>
+                <Pill texto={`${r.permisos.length} ${r.permisos.length === 1 ? 'módulo' : 'módulos'}`} color={GOLD} bg={`${GOLD}1F`} />
+              </td>
+              <td style={celda}>
+                <EstadoSelect estado={r.estado} onCambiar={(nuevo) => setCambioEstado({ rol: r, nuevo })}
+                  bloqueado={admin} tituloBloqueado="El rol Administrador no se puede inactivar" />
+              </td>
+              <td style={celda}>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <ActionCircleBtn variant="blue" onClick={() => setDetalle(r)} title="Ver detalle"><Eye size={14} /></ActionCircleBtn>
+                  <ActionCircleBtn variant="gold" onClick={() => abrirEditar(r)} title="Editar"><Pencil size={14} /></ActionCircleBtn>
+                  {/* El rol Administrador no tiene botón de eliminar */}
+                  {!admin && (
+                    <ActionCircleBtn variant="danger" onClick={() => setConfirmEliminar(r)} title="Eliminar">
+                      <Trash2 size={14} />
+                    </ActionCircleBtn>
+                  )}
+                </div>
+              </td>
+            </tr>
+          );
+        })}
+      </TableShell>
 
-          <Box
-            sx={{
-              display: 'flex',
-              flexDirection: 'row',
-              gap: 2,
-              alignItems: 'center',
-              flexWrap: 'wrap',
-            }}
-          >
-            {/* BUSCADOR CON DISEÑO IGUAL AL DE LA IMAGEN */}
-            <TextField
-              variant="outlined"
-              placeholder="Buscar rol..."
-              size="small"
-              value={searchTerm}
-              onChange={(e) => {
-                setSearchTerm(e.target.value);
-                setCurrentPage(1);
-              }}
-              sx={{
-                width: '270px',
-                backgroundColor: isDarkMode ? '#1E1E1E' : '#F9F9F9',
-                borderRadius: '10px',
+      <Paginacion pagina={pagina} total={totalPaginas} registros={filtrados.length} porPagina={POR_PAGINA} onCambiar={setPagina} dark={dark} />
 
-                '& .MuiOutlinedInput-root': {
-                  height: '34px',
-                  borderRadius: '10px',
-                  paddingLeft: '10px',
-                  fontSize: '13px',
-                  fontFamily: 'Arial, sans-serif',
+      {/* ============ CREAR / EDITAR ============ */}
+      {modal && (
+        <Modal title={modal.rol ? `Editar rol ${modal.rol.id}` : 'Nuevo rol'} icon={<KeyRound size={16} color={GOLD} />}
+          onClose={() => setModal(null)} onSave={guardar} saveLabel={modal.rol ? 'Guardar cambios' : 'Crear rol'}
+          saving={guardando} dark={dark} maxWidth="760px">
+          <Field label="Nombre del rol *" dark={dark} error={errorNombreVisible}>
+            <input value={formDesc} maxLength={100}
+              onChange={(e) => { setFormDesc(e.target.value); setTocados((tc) => ({ ...tc, nombre: true })); }}
+              onBlur={() => setTocados((tc) => ({ ...tc, nombre: true }))}
+              disabled={!!modal.rol && esRolAdmin(modal.rol)}
+              title={modal.rol && esRolAdmin(modal.rol) ? 'El nombre del rol Administrador no se puede cambiar' : undefined}
+              placeholder="Ej. Vendedor"
+              style={estiloInput(dark, {
+                border: `1px solid ${errorNombreVisible ? DANGER : tocados.nombre && !errorNombre ? SUCCESS : t.border}`,
+              })} />
+          </Field>
 
-                  '& fieldset': {
-                    borderColor: isDarkMode ? '#383838' : '#E1E1E1',
-                    borderWidth: '1px',
-                  },
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 12 }}>
+              <span style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: t.subtle }}>
+                Permisos y privilegios <span style={{ color: DANGER }}>*</span>
+                <span style={{ marginLeft: 8, color: GOLD }}>{permisosMarcados}/{permisos.length} módulos</span>
+              </span>
+              <button type="button" onClick={toggleTodos} style={{
+                padding: '6px 12px', borderRadius: 8, border: `1px solid ${t.border}`, background: t.surface, color: t.fg,
+                fontWeight: 600, fontSize: 12, cursor: 'pointer', fontFamily: FONT,
+              }}>
+                {totalCasillas > 0 && casillasMarcadas === totalCasillas ? 'Desmarcar todos' : 'Marcar todos'}
+              </button>
+            </div>
+            <MatrizPrivilegios permisos={permisos} privilegios={privilegios} asignacion={formPerms} dark={dark}
+              onToggle={togglePrivilegio} onToggleFila={toggleFila} />
+            <div style={{ fontSize: 11, color: t.subtle, marginTop: 8 }}>
+              Ver es la base de cada permiso: al marcar Crear, Editar o Eliminar se marca Ver, y al quitar Ver se quita el permiso completo.
+            </div>
+            {errorPermisosVisible && (
+              <div style={{ color: DANGER, fontSize: 11, marginTop: 4, fontWeight: 600 }}>{errorPermisosVisible}</div>
+            )}
+          </div>
+        </Modal>
+      )}
 
-                  '&:hover fieldset': {
-                    borderColor: isDarkMode ? '#555555' : '#D5D5D5',
-                  },
-
-                  '&.Mui-focused fieldset': {
-                    borderColor: isDarkMode ? '#777777' : '#D1D1D1',
-                    borderWidth: '1px',
-                  },
-                },
-
-                '& .MuiInputBase-input': {
-                  padding: '7px 0',
-                  color: isDarkMode ? '#E0E0E0' : '#555555',
-                  fontSize: '13px',
-
-                  '&::placeholder': {
-                    color: isDarkMode ? '#999999' : '#777777',
-                    opacity: 1,
-                  },
-                },
-              }}
-              slotProps={{
-                input: {
-                  startAdornment: (
-                    <InputAdornment
-                      position="start"
-                      sx={{ marginRight: '8px' }}
-                    >
-                      <SearchIcon
-                        sx={{
-                          fontSize: '16px',
-                          color: isDarkMode ? '#999999' : '#777777',
-                        }}
-                      />
-                    </InputAdornment>
-                  ),
-                },
-              }}
-            />
-
-            <Button
-              variant="contained"
-              startIcon={<AddIcon />}
-              onClick={handleOpenAdd}
-              sx={{
-                backgroundColor: goldColor,
-                color: '#000',
-                fontWeight: 'bold',
-                textTransform: 'none',
-                boxShadow: 'none',
-                borderRadius: 2,
-                '&:hover': {
-                  backgroundColor: '#C59A3D',
-                  boxShadow: 'none',
-                },
-              }}
-            >
-              Nuevo rol
-            </Button>
-          </Box>
-        </Box>
-
-        {/* TABLA */}
-        <TableContainer
-          component={Paper}
-          sx={{
-            boxShadow: 'none',
-            border: `1px solid ${borderCol}`,
-            borderRadius: 2,
-            backgroundColor: paperBg,
-          }}
-        >
-          <Table>
-            <TableHead>
-              <TableRow>
-                {[
-                  'ID ROL',
-                  'DESCRIPCIÓN',
-                  'ESTADO',
-                  'PERMISOS',
-                  'ACCIONES',
-                ].map((headCell) => (
-                  <TableCell
-                    key={headCell}
-                    sx={{
-                      color: goldColor,
-                      fontWeight: 'bold',
-                      borderBottom: `2px solid ${goldColor}`,
-                      letterSpacing: '0.5px',
-                      backgroundColor: paperBg,
-                    }}
-                  >
-                    {headCell}
-                  </TableCell>
-                ))}
-              </TableRow>
-            </TableHead>
-
-            <TableBody>
-              {currentRows.map((row) => (
-                <RoleRow
-                  key={row.id}
-                  row={row}
-                  allPermissions={allPermissions}
-                  isDarkMode={isDarkMode}
-                  onEdit={handleOpenEdit}
-                  onDelete={handleDeleteRoleAttempt}
-                  onToggleStatus={handleToggleStatus}
-                />
-              ))}
-
-              {currentRows.length === 0 && (
-                <TableRow>
-                  <TableCell
-                    colSpan={5}
-                    align="center"
-                    sx={{ py: 4, color: textSec }}
-                  >
-                    {loading ? 'Cargando roles...' : 'No se encontraron roles.'}
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
-        </TableContainer>
-
-        {/* PAGINACIÓN */}
-        <Box
-          sx={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            mt: 2,
-            px: 1,
-            gap: 2,
-            flexWrap: 'wrap',
-          }}
-        >
-          <Typography variant="body2" sx={{ color: textSec }}>
-            Mostrando de{' '}
-            {filteredRows.length === 0 ? 0 : indexOfFirstItem + 1} a{' '}
-            {Math.min(indexOfLastItem, filteredRows.length)} de{' '}
-            {filteredRows.length} roles
-          </Typography>
-
-          <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
-            <Button
-              onClick={() =>
-                setCurrentPage((prev) => Math.max(prev - 1, 1))
-              }
-              disabled={safePage === 1}
-              variant="outlined"
-              size="small"
-              sx={{
-                textTransform: 'none',
-                color: textCol,
-                borderColor: borderCol,
-              }}
-            >
-              Anterior
-            </Button>
-
-            <Typography
-              variant="body2"
-              sx={{ fontWeight: 'bold', px: 1, color: textCol }}
-            >
-              Página {safePage} de {totalPages || 1}
-            </Typography>
-
-            <Button
-              onClick={() =>
-                setCurrentPage((prev) =>
-                  Math.min(prev + 1, totalPages)
-                )
-              }
-              disabled={safePage >= totalPages || totalPages === 0}
-              variant="outlined"
-              size="small"
-              sx={{
-                textTransform: 'none',
-                color: textCol,
-                borderColor: borderCol,
-              }}
-            >
-              Siguiente
-            </Button>
-          </Box>
-        </Box>
-      </Box>
-
-      {/* MODAL CREAR / EDITAR ROL */}
-      <Dialog
-        open={isModalOpen}
-        onClose={handleCloseModal}
-        maxWidth="md"
-        fullWidth
-        slotProps={{
-          paper: {
-            sx: {
-              borderRadius: 3,
-              p: 1,
-              backgroundColor: paperBg,
-              color: textCol,
-              border: `1px solid ${borderCol}`,
-            },
-          },
-        }}
-      >
-        <DialogTitle
-          sx={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            pb: 1,
-          }}
-        >
-          <Typography variant="h6" sx={{ fontWeight: 'bold' }}>
-            {editingRole ? 'Editar Rol' : 'Nuevo Rol'}
-          </Typography>
-
-          <IconButton
-            onClick={handleCloseModal}
-            size="small"
-            sx={{ color: textCol }}
-          >
-            <CloseIcon />
-          </IconButton>
-        </DialogTitle>
-
-        <DialogContent
-          dividers
-          sx={{
-            borderTop: `1px solid ${borderCol}`,
-            borderBottom: `1px solid ${borderCol}`,
-          }}
-        >
-          <Box sx={{ display: 'flex', gap: 3, mb: 4, mt: 1 }}>
-            <Box sx={{ flex: 1 }}>
-              <Typography
-                variant="caption"
-                sx={{
-                  fontWeight: 'bold',
-                  color: textSec,
-                  mb: 1,
-                  display: 'block',
-                }}
-              >
-                ID (AUTO)
-              </Typography>
-
-              <TextField
-                fullWidth
-                size="small"
-                value={editingRole ? editingRole.id : 'Se genera al guardar'}
-                disabled
-                sx={{
-                  backgroundColor: isDarkMode ? '#2A2A2A' : '#F3F4F6',
-                  input: { color: textCol },
-                }}
-              />
-            </Box>
-
-            <Box sx={{ flex: 1 }}>
-              <Typography
-                variant="caption"
-                sx={{
-                  fontWeight: 'bold',
-                  color: textSec,
-                  mb: 1,
-                  display: 'block',
-                }}
-              >
-                DESCRIPCIÓN *
-              </Typography>
-
-              <TextField
-                fullWidth
-                size="small"
-                placeholder="Ej: Admin"
-                value={formDesc}
-                onChange={(e) => setFormDesc(e.target.value)}
-                error={!formDesc.trim()}
-                helperText={
-                  !formDesc.trim()
-                    ? 'La descripción es obligatoria'
-                    : ''
-                }
-                sx={{
-                  backgroundColor: isDarkMode ? '#2A2A2A' : '#F9FAFB',
-                  input: { color: textCol },
-                }}
-              />
-            </Box>
-
-            <Box
-              sx={{
-                flex: 1,
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'center',
-              }}
-            >
-              <Typography
-                variant="caption"
-                sx={{
-                  fontWeight: 'bold',
-                  color: textSec,
-                  mb: 1,
-                  display: 'block',
-                }}
-              >
-                ESTADO
-              </Typography>
-
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={formIsActive}
-                    onChange={(e) =>
-                      setFormIsActive(e.target.checked)
-                    }
-                    sx={{
-                      '& .MuiSwitch-switchBase.Mui-checked': {
-                        color: '#137333',
-                        '&:hover': {
-                          backgroundColor: 'rgba(19, 115, 51, 0.08)',
-                        },
-                      },
-                      '& .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track':
-                        {
-                          backgroundColor: '#137333',
-                        },
-                    }}
-                  />
-                }
-                label={
-                  <Typography
-                    variant="body2"
-                    sx={{
-                      fontWeight: 'bold',
-                      color: formIsActive ? '#137333' : '#C5221F',
-                    }}
-                  >
-                    {formIsActive ? 'Activo' : 'Inactivo'}
-                  </Typography>
-                }
-              />
-            </Box>
-          </Box>
-
-          <Box
-            sx={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              mb: 2,
-              gap: 1,
-              flexWrap: 'wrap',
-            }}
-          >
-            <Box
-              sx={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 1,
-                flexWrap: 'wrap',
-              }}
-            >
-              <Box
-                sx={{
-                  width: '4px',
-                  height: '18px',
-                  backgroundColor: goldColor,
-                  borderRadius: '2px',
-                }}
-              />
-
-              <Typography
-                variant="subtitle2"
-                sx={{
-                  color: goldColor,
-                  fontWeight: 'bold',
-                  letterSpacing: '0.5px',
-                }}
-              >
-                ASIGNAR PERMISOS *
-              </Typography>
-
-              <Chip
-                label={`${formPerms.length}/${allPermissions.length}`}
-                size="small"
-                sx={{
-                  backgroundColor: lightGoldBg,
-                  color: goldColor,
-                  fontWeight: 'bold',
-                  height: '20px',
-                }}
-              />
-            </Box>
-
-            <Button
-              size="small"
-              onClick={handleToggleAll}
-              sx={{
-                backgroundColor: isDarkMode ? '#333' : '#F3F4F6',
-                color: textCol,
-                textTransform: 'none',
-                fontWeight: 'bold',
-                borderRadius: 2,
-              }}
-            >
-              {allPermissions.length > 0 && formPerms.length === allPermissions.length
-                ? 'Desmarcar todos'
-                : 'Marcar todos'}
-            </Button>
-          </Box>
-
-          <Box
-            sx={{
-              display: 'grid',
-              gridTemplateColumns: {
-                xs: '1fr',
-                sm: '1fr 1fr',
-              },
-              border: `1px solid ${borderCol}`,
-              borderRadius: 2,
-              overflow: 'hidden',
-            }}
-          >
-            {allPermissions.map((perm, index) => (
-              <Box
-                key={perm.id}
-                sx={{
-                  p: 1.5,
-                  borderBottom:
-                    index < allPermissions.length - 2
-                      ? `1px solid ${borderCol}`
-                      : 'none',
-                  borderRight: {
-                    xs: 'none',
-                    sm: index % 2 === 0
-                      ? `1px solid ${borderCol}`
-                      : 'none',
-                  },
-                }}
-              >
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      size="small"
-                      checked={formPerms.includes(perm.id)}
-                      onChange={() => handleTogglePermission(perm.id)}
-                      sx={{
-                        color: borderCol,
-                        '&.Mui-checked': { color: goldColor },
-                      }}
-                    />
-                  }
-                  label={
-                    <Typography
-                      variant="body2"
-                      sx={{
-                        fontWeight: 'bold',
-                        color: isDarkMode ? '#CCC' : '#555',
-                      }}
-                    >
-                      {perm.descripcion}
-                    </Typography>
-                  }
-                  sx={{ margin: 0 }}
-                />
-              </Box>
+      {/* ============ VER DETALLE ============ */}
+      {detalle && (
+        <Modal title={`Rol ${detalle.id}`} icon={<Eye size={16} color={GOLD} />} onClose={() => setDetalle(null)} dark={dark} maxWidth="760px">
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
+            {([
+              ['Rol', detalle.descripcion],
+              ['Estado', detalle.estado],
+              ['Módulos', String(detalle.permisos.length)],
+            ] as [string, string][]).map(([label, valor]) => (
+              <div key={label} style={{ background: t.surface, borderRadius: 8, padding: '10px 14px', minWidth: 0 }}>
+                <div style={{ fontSize: 10, letterSpacing: '0.05em', color: t.subtle, marginBottom: 4, textTransform: 'uppercase' }}>{label}</div>
+                <div style={{ fontSize: 13, fontWeight: 600, overflowWrap: 'anywhere' }}>{valor}</div>
+              </div>
             ))}
-          </Box>
+          </div>
+          <MatrizPrivilegios permisos={permisos} privilegios={privilegios} asignacion={asignacionDe(detalle)} dark={dark} soloLectura />
+        </Modal>
+      )}
 
-          {formPerms.length === 0 && (
-            <Typography
-              variant="caption"
-              color="error"
-              sx={{ mt: 1, display: 'block' }}
-            >
-              Debe seleccionar al menos un permiso.
-            </Typography>
-          )}
-        </DialogContent>
-
-        <DialogActions sx={{ px: 3, py: 2 }}>
-          <Button
-            onClick={handleCloseModal}
-            variant="outlined"
-            sx={{
-              color: textSec,
-              borderColor: borderCol,
-              textTransform: 'none',
-            }}
-          >
-            Cancelar
-          </Button>
-
-          <Button
-            onClick={handleSaveRole}
-            variant="contained"
-            disabled={!formDesc.trim() || formPerms.length === 0 || saving}
-            sx={{
-              backgroundColor: goldColor,
-              color: '#000',
-              fontWeight: 'bold',
-              textTransform: 'none',
-              boxShadow: 'none',
-              '&:hover': {
-                backgroundColor: '#C59A3D',
-                boxShadow: 'none',
-              },
-              '&.Mui-disabled': {
-                backgroundColor: isDarkMode ? '#333' : '#E0E0E0',
-                color: '#888',
-              },
-            }}
-          >
-            {saving ? 'Guardando...' : 'Guardar rol'}
-          </Button>
-        </DialogActions>
-      </Dialog>
-
-      {/* MODAL ADVERTENCIA ROL ADMINISTRADOR */}
-      <Dialog
-        open={adminAlertOpen}
-        onClose={() => setAdminAlertOpen(false)}
-        maxWidth="xs"
-        fullWidth
-        slotProps={{
-          paper: {
-            sx: {
-              borderRadius: 3,
-              p: 2,
-              textAlign: 'center',
-              backgroundColor: paperBg,
-              color: textCol,
-              border: `1px solid ${borderCol}`,
-            },
-          },
-        }}
-      >
-        <DialogContent
-          sx={{
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            gap: 2,
-            pt: 2,
-          }}
-        >
-          <Box
-            sx={{
-              width: 50,
-              height: 50,
-              borderRadius: '50%',
-              backgroundColor: lightGoldBg,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <WarningAmberRoundedIcon
-              sx={{ color: goldColor, fontSize: '2rem' }}
-            />
-          </Box>
-
-          <Typography variant="h6" sx={{ fontWeight: 'bold' }}>
-            Acción no permitida
-          </Typography>
-
-          <Typography variant="body2" sx={{ color: textSec }}>
-            Por razones de seguridad del sistema,{' '}
-            <strong>
-              no se puede eliminar el rol de Administrador
-            </strong>
-            .
-          </Typography>
-        </DialogContent>
-
-        <DialogActions sx={{ justifyContent: 'center', pb: 1 }}>
-          <Button
-            onClick={() => setAdminAlertOpen(false)}
-            variant="contained"
-            sx={{
-              backgroundColor: goldColor,
-              color: '#000',
-              fontWeight: 'bold',
-              textTransform: 'none',
-              boxShadow: 'none',
-              px: 4,
-              '&:hover': {
-                backgroundColor: '#C59A3D',
-                boxShadow: 'none',
-              },
-            }}
-          >
-            Entendido
-          </Button>
-        </DialogActions>
-      </Dialog>
-    </Box>
+      {/* ============ CONFIRMACIONES ============ */}
+      {cambioEstado && (
+        <ConfirmDialog
+          titulo={cambioEstado.nuevo === 'Inactivo'
+            ? `¿Inactivar el rol ${cambioEstado.rol.descripcion}?`
+            : `¿Activar el rol ${cambioEstado.rol.descripcion}?`}
+          mensaje={cambioEstado.nuevo === 'Inactivo'
+            ? 'No se podrá asignar a nuevos usuarios mientras esté inactivo. Sus permisos se conservan.'
+            : 'Se podrá volver a asignar a los usuarios.'}
+          confirmarLabel={cambioEstado.nuevo === 'Inactivo' ? 'Sí, inactivar' : 'Sí, activar'}
+          variante={cambioEstado.nuevo === 'Inactivo' ? 'danger' : 'success'}
+          icono={<Power size={28} color={cambioEstado.nuevo === 'Inactivo' ? DANGER : SUCCESS} />}
+          procesando={procesando}
+          onCancel={() => setCambioEstado(null)}
+          onConfirm={() => ejecutar(() => rolService.cambiarEstado(cambioEstado.rol.id, cambioEstado.nuevo),
+            `Rol ${cambioEstado.nuevo === 'Inactivo' ? 'inactivado' : 'activado'}.`, () => setCambioEstado(null))}
+          dark={dark}
+        />
+      )}
+      {confirmEliminar && (
+        <ConfirmDialog
+          titulo={`¿Eliminar el rol ${confirmEliminar.descripcion}?`}
+          mensaje="Se eliminará el rol con sus permisos y privilegios. Esta acción no se puede deshacer. Si tiene empleados asignados no se podrá eliminar: en ese caso inactívalo."
+          confirmarLabel="Sí, eliminar"
+          variante="danger"
+          icono={<Trash2 size={28} color={DANGER} />}
+          procesando={procesando}
+          onCancel={() => setConfirmEliminar(null)}
+          onConfirm={() => ejecutar(() => rolService.eliminar(confirmEliminar.id), 'Rol eliminado.', () => setConfirmEliminar(null))}
+          dark={dark}
+        />
+      )}
+    </div>
   );
 }
