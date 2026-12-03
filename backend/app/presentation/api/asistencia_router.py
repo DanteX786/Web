@@ -1,13 +1,13 @@
 from datetime import date
+from typing import Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, File, Form, UploadFile
 
 from app.application.asistencia_service import AsistenciaService
 from app.presentation.dependencies.auth_dependencies import get_id_empleado_actual
 from app.presentation.dependencies.produccion_dependencies import get_asistencia_service
 from app.presentation.schemas.asistencia_schema import (
-    AsistenciaMarcar, AsistenciaRespuesta, EntradaRegistrar, EntradaTodos,
-    MarcacionEditar, MarcacionRespuesta, SalidaRegistrar,
+    AsistenciaMarcar, AsistenciaRespuesta, EntradaRegistrar, MarcacionAnular, SalidaRegistrar,
 )
 
 router = APIRouter(prefix="/api/asistencia", tags=["Producción - Asistencia"])
@@ -20,33 +20,19 @@ def del_dia(fecha: date | None = None, service: AsistenciaService = Depends(get_
 
 
 # OJO: estas rutas van ANTES de /{id_asistencia}
-@router.get("/sin-salida", response_model=list[MarcacionRespuesta],
-            summary="Entradas de días anteriores que quedaron sin salida (para corregir)")
-def sin_salida(service: AsistenciaService = Depends(get_asistencia_service)):
-    return service.sin_salida()
-
-
 @router.post("/entrada-todos", response_model=list[AsistenciaRespuesta],
-             summary="Registrar la entrada de todos los que están 'No presente' ese día")
-def entrada_todos(datos: EntradaTodos,
-                  id_empleado: str = Depends(get_id_empleado_actual),
+             summary="Entrada a la hora actual de todos los que están 'No presente' hoy")
+def entrada_todos(id_empleado: str = Depends(get_id_empleado_actual),
                   service: AsistenciaService = Depends(get_asistencia_service)):
-    return service.entrada_todos(datos.fecha, datos.hora, id_empleado)
+    return service.entrada_todos(id_empleado)
 
 
-@router.put("/marcaciones/{id_marcacion}", response_model=AsistenciaRespuesta,
-            summary="Corregir un tramo (hora de entrada, salida, tipo y motivo)")
-def editar_marcacion(id_marcacion: str, datos: MarcacionEditar,
+@router.post("/marcaciones/{id_marcacion}/anular", response_model=AsistenciaRespuesta,
+             summary="Anular un horario mal registrado (no se borra: queda con el motivo)")
+def anular_marcacion(id_marcacion: str, datos: MarcacionAnular,
                      id_empleado: str = Depends(get_id_empleado_actual),
                      service: AsistenciaService = Depends(get_asistencia_service)):
-    return service.editar_marcacion(id_marcacion, datos.hora_entrada, datos.hora_salida,
-                                    datos.tipo_salida, datos.motivo, id_empleado)
-
-
-@router.delete("/marcaciones/{id_marcacion}", response_model=AsistenciaRespuesta,
-               summary="Eliminar un tramo mal registrado")
-def eliminar_marcacion(id_marcacion: str, service: AsistenciaService = Depends(get_asistencia_service)):
-    return service.eliminar_marcacion(id_marcacion)
+    return service.anular_marcacion(id_marcacion, datos.motivo, id_empleado)
 
 
 @router.post("/{id_asistencia}/entrada", response_model=AsistenciaRespuesta,
@@ -65,8 +51,22 @@ def salida(id_asistencia: str, datos: SalidaRegistrar,
     return service.salida(id_asistencia, datos.hora, datos.tipo_salida, datos.motivo, id_empleado)
 
 
+@router.post("/{id_asistencia}/novedad", response_model=AsistenciaRespuesta,
+             summary="Registrar Permiso / Incapacidad / Vacaciones desde ese día hasta una fecha, con soporte opcional")
+def registrar_novedad(id_asistencia: str,
+                      estado: Literal["Permiso", "Incapacidad", "Vacaciones"] = Form(...),
+                      hasta: date = Form(..., description="Último día de la novedad (igual al día = solo ese día)"),
+                      observacion: str | None = Form(default=None, max_length=150),
+                      archivo: UploadFile | None = File(default=None, description="Foto o PDF de soporte (opcional, máx. 5 MB)"),
+                      id_empleado: str = Depends(get_id_empleado_actual),
+                      service: AsistenciaService = Depends(get_asistencia_service)):
+    contenido = archivo.file.read() if archivo and archivo.filename else None
+    return service.registrar_novedad(id_asistencia, estado, hasta, observacion,
+                                     archivo.filename if archivo else None, contenido, id_empleado)
+
+
 @router.patch("/{id_asistencia}", response_model=AsistenciaRespuesta,
-              summary="Novedad del día completo (Permiso / Incapacidad / Vacaciones / No presente) y observación")
+              summary="Quitar la novedad (No presente) o cambiar la observación del día")
 def marcar(id_asistencia: str, datos: AsistenciaMarcar,
            id_empleado: str = Depends(get_id_empleado_actual),
            service: AsistenciaService = Depends(get_asistencia_service)):

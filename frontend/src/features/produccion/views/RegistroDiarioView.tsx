@@ -140,6 +140,8 @@ export const RegistroDiarioView: React.FC<RegistroDiarioViewProps> = ({ dark = f
 
   const totalPaginas = Math.max(1, Math.ceil(filtrados.length / POR_PAGINA));
   const visibles = filtrados.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
+  // Si la página actual queda vacía (se borró o filtró), vuelve a la última con datos
+  useEffect(() => { if (pagina > totalPaginas) setPagina(totalPaginas); }, [pagina, totalPaginas]);
 
   /** Exporta los reportes de la tabla (con la búsqueda y los filtros aplicados, todas las páginas). */
   const descargarExcel = () => exportarExcel({
@@ -244,7 +246,10 @@ export const RegistroDiarioView: React.FC<RegistroDiarioViewProps> = ({ dark = f
         ))}
       </TableShell>
 
-      <Paginacion pagina={pagina} total={totalPaginas} registros={filtrados.length} porPagina={POR_PAGINA} onCambiar={setPagina} dark={dark} />
+      {/* La paginación solo aparece cuando hay más de 8 registros */}
+      {totalPaginas > 1 && (
+        <Paginacion pagina={pagina} total={totalPaginas} registros={filtrados.length} porPagina={POR_PAGINA} onCambiar={setPagina} dark={dark} />
+      )}
 
       {editar && (
         <Modal title={`Corregir registro ${editar.id_registro_diario}`} icon={<ClipboardList size={16} color={GOLD} />}

@@ -15,10 +15,16 @@ class Marcacion:
     tipo_salida: str | None            # Fin de jornada | Permiso
     motivo: str | None                 # motivo del permiso
     minutos: int
-    sin_salida: bool                   # día anterior sin salida: hay que corregirlo
+    sin_salida: bool                   # día anterior sin salida
     registrado_por: str | None
     registrado_por_nombre: str | None
     fecha_registro: datetime
+    # Un horario no se edita ni se borra: se anula con motivo y queda como constancia
+    anulada: bool = False
+    motivo_anulacion: str | None = None
+    anulada_por: str | None = None
+    anulada_por_nombre: str | None = None
+    fecha_anulacion: datetime | None = None
 
 
 @dataclass
@@ -35,6 +41,11 @@ class Asistencia:
     fecha_registro: datetime
     registrado_por: str | None
     registrado_por_nombre: str | None
-    en_taller: bool = False        # tiene una entrada de hoy sin salida
+    en_taller: bool = False        # tiene una entrada vigente de hoy sin salida
     minutos_trabajados: int = 0
+    # Novedad de varios días a la que pertenece este día (Permiso / Incapacidad / Vacaciones)
+    id_novedad: str | None = None
+    novedad_desde: date | None = None
+    novedad_hasta: date | None = None
+    soporte_url: str | None = None
     marcaciones: list[Marcacion] = field(default_factory=list)

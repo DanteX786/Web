@@ -15,7 +15,7 @@ import {
   type Sesion, type Usuario, type TipoDocumento, type TipoTelefono,
 } from '../services/authService';
 import {
-  REGLAS_CONTRASENA, limpiarDocumento, soloDigitos, validarConfirmacion, validarContacto, validarContrasenaNueva,
+  limpiarDocumento, soloDigitos, validarConfirmacion, validarContacto, validarContrasenaNueva,
   validarCorreo, validarDireccion, validarDocumento, validarNombre, validarTelefono,
 } from '../utils/validaciones';
 import { mensajeError } from '../../../shared/utils/api';
@@ -137,7 +137,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess, mensajeInici
   // ==========================================
   const enlaceDocStyle: React.CSSProperties = {
     background: 'none', border: 'none', padding: 0, color: GOLD, fontWeight: 700, cursor: 'pointer',
-    textDecoration: 'underline', fontSize: 'inherit', fontFamily: FONT,
+    textDecoration: 'underline', fontSize: 'inherit', fontFamily: FONT, display: 'inline', lineHeight: 'inherit',
   };
   const labelStyle: React.CSSProperties = { fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: subtle, display: 'block', marginBottom: 4 };
   const inputStyle = (error?: string | null, conIcono = true, derecha = false): React.CSSProperties => ({
@@ -164,19 +164,6 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess, mensajeInici
       style={{ position: 'absolute', right: 10, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', padding: 2 }}>
       {visible ? <EyeOff size={15} color={subtle} /> : <Eye size={15} color={subtle} />}
     </button>
-  );
-
-  const Reglas = ({ valor }: { valor: string }) => (
-    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '2px 10px', marginTop: 6 }}>
-      {REGLAS_CONTRASENA.map((r) => {
-        const ok = r.cumple(valor);
-        return (
-          <div key={r.texto} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10.5, color: ok ? SUCCESS : subtle, fontWeight: ok ? 700 : 500 }}>
-            <CheckCircle size={11} color={ok ? SUCCESS : subtle} style={{ opacity: ok ? 1 : 0.4 }} /> {r.texto}
-          </div>
-        );
-      })}
-    </div>
   );
 
   const BotonPrincipal = ({ children, deshabilitado }: { children: React.ReactNode; deshabilitado?: boolean }) => (
@@ -470,24 +457,10 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess, mensajeInici
 
       {/* ================= PANEL DERECHO: FORMULARIO ================= */}
       <main className="auth-form-scroll" style={{ flex: '1 1 0', minWidth: 0, height: '100%', overflowY: 'auto', display: 'flex', flexDirection: 'column',
-        padding: '72px 40px 32px', position: 'relative', boxSizing: 'border-box',
+        padding: view === 'register' ? '20px 40px' : '72px 40px 32px', position: 'relative', boxSizing: 'border-box',
         background: isDark
           ? `linear-gradient(to right, rgba(10,10,10,0.94) 0%, rgba(10,10,10,0.45) 12%, transparent 30%), radial-gradient(700px 480px at 100% 0%, ${GOLD}1F, transparent 70%), radial-gradient(600px 420px at 100% 100%, ${GOLD}12, transparent 70%)`
           : `linear-gradient(to right, rgba(10,10,10,0.94) 0%, rgba(10,10,10,0.4) 9%, rgba(10,10,10,0.08) 20%, transparent 30%), radial-gradient(700px 480px at 100% 0%, ${GOLD}26, transparent 70%), radial-gradient(600px 420px at 100% 100%, ${GOLD_LIGHT}1A, transparent 70%)` }}>
-
-      {onVolver && (
-        <button onClick={onVolver} title="Volver a la página de inicio" style={{
-          position: 'fixed', top: 20, left: 20, background: cardBg, border: `1px solid ${borderNormal}`, borderRadius: 999,
-          height: 40, padding: '0 16px 0 12px', display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer',
-          boxShadow: '0 4px 6px rgba(0,0,0,0.1)', zIndex: 10, color: fg, fontSize: 13, fontWeight: 700, fontFamily: FONT,
-          transition: 'border-color 0.2s ease',
-        }}
-          onMouseEnter={(e) => { e.currentTarget.style.borderColor = GOLD; }}
-          onMouseLeave={(e) => { e.currentTarget.style.borderColor = borderNormal; }}
-        >
-          <ArrowLeft size={16} color={GOLD} /> Volver al inicio
-        </button>
-      )}
 
       <button onClick={() => setIsDark(!isDark)} title="Cambiar modo" style={{
         position: 'fixed', top: 20, right: 20, background: cardBg, border: `1px solid ${borderNormal}`, borderRadius: '50%',
@@ -496,9 +469,21 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess, mensajeInici
         {isDark ? <Sun size={18} color={GOLD} /> : <Moon size={18} color="#333" />}
       </button>
 
-      <div style={{ width: '100%', maxWidth: view === 'register' ? 560 : 440, margin: 'auto' }}>
-        <div className="auth-logo-form" style={{ textAlign: 'center', marginBottom: 'clamp(16px, 3vh, 26px)' }}>
-          <img src={isDark ? logo_negro : logo_blanco} alt="Logo" style={{ height: 'clamp(52px, 9vh, 76px)', width: 'auto', display: 'inline-block', objectFit: 'contain' }} />
+      {/* Tarjeta: el formulario va sobre una tarjeta con fondo propio */}
+      <div style={{
+        width: '100%', maxWidth: view === 'register' ? 620 : 480, margin: 'auto', boxSizing: 'border-box',
+        background: isDark ? 'rgba(24,24,24,0.82)' : 'rgba(255,255,255,0.9)', backdropFilter: 'blur(8px)',
+        border: `1px solid ${borderNormal}`, borderTop: `3px solid ${GOLD}`, borderRadius: 20,
+        boxShadow: isDark ? '0 20px 50px rgba(0,0,0,0.45)' : '0 20px 50px rgba(0,0,0,0.12)',
+        padding: view === 'register' ? '16px clamp(18px, 2.5vw, 32px) 18px' : 'clamp(22px, 4vh, 36px) clamp(20px, 3vw, 40px)',
+      }}>
+        <div className="auth-logo-form" style={{ textAlign: 'center', marginBottom: view === 'register' ? 8 : 'clamp(16px, 3vh, 26px)' }}>
+          {/* Clic en el logo: vuelve a la página de inicio */}
+          <button type="button" onClick={onVolver} disabled={!onVolver} title={onVolver ? 'Ir a la página de inicio' : undefined}
+            style={{ background: 'none', border: 'none', padding: 0, cursor: onVolver ? 'pointer' : 'default', display: 'inline-block' }}>
+            <img src={isDark ? logo_negro : logo_blanco} alt="Eslabón - ir al inicio" style={{ height: view === 'register' ? 'clamp(64px, 11vh, 96px)' : 'clamp(72px, 13vh, 112px)', width: 'auto', display: 'block', objectFit: 'contain' }} />
+          </button>
+          {view !== 'register' && (<>
           <div style={{ fontSize: 11, fontWeight: 700, color: subtle, textTransform: 'uppercase', letterSpacing: '0.12em', marginTop: 10 }}>
             Sistema de Gestión — Eslabón
           </div>
@@ -508,16 +493,17 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess, mensajeInici
             <div style={{ width: 8, height: 8, transform: 'rotate(45deg)', background: `linear-gradient(135deg, ${GOLD}, ${GOLD_LIGHT})`, borderRadius: 1 }} />
             <div style={{ flex: 1, height: 1.5, background: `linear-gradient(90deg, ${GOLD}, transparent)` }} />
           </div>
+          </>)}
         </div>
 
-        {/* Formulario integrado al fondo (sin tarjeta) */}
+        {/* Formulario */}
         <div style={{ position: 'relative' }}>
 
           {/* ================= LOGIN ================= */}
           {view === 'login' && (
             <div style={{ padding: '8px 0' }}>
-              <h1 style={{ fontSize: 24, fontWeight: 800, color: fg, margin: '0 0 4px' }}>Iniciar Sesión</h1>
-              <p style={{ fontSize: 13, color: subtle, margin: '0 0 24px' }}>Accede con tu correo y contraseña</p>
+              <h1 style={{ fontSize: 26, fontWeight: 800, color: fg, margin: '0 0 4px', textAlign: 'center' }}>Bienvenido de nuevo</h1>
+              <p style={{ fontSize: 13, color: subtle, margin: '0 0 24px', textAlign: 'center' }}>Inicia sesión con tu correo y contraseña</p>
 
               {aviso && <Banner tipo="info" texto={aviso} />}
               {errorMsg && <Banner tipo="error" texto={errorMsg} />}
@@ -569,13 +555,17 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess, mensajeInici
 
           {/* ================= REGISTRO ================= */}
           {view === 'register' && (
-            <div style={{ padding: '8px 0' }}>
-              <Volver />
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                <UserPlus size={18} color={GOLD} />
-                <h1 style={{ fontSize: 22, fontWeight: 800, color: fg, margin: 0 }}>Crear cuenta de cliente</h1>
+            <div>
+              {/* Encabezado compacto: volver a la izquierda y título al centro en la misma línea */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center', marginBottom: 12 }}>
+                <button type="button" onClick={() => irA('login')} title="Volver al inicio de sesión" style={{ justifySelf: 'start', background: 'none', border: 'none', display: 'flex', alignItems: 'center', gap: 4, color: subtle, fontSize: 12, fontWeight: 600, cursor: 'pointer', padding: 0, fontFamily: FONT }}>
+                  <ArrowLeft size={13} /> Volver
+                </button>
+                <h1 style={{ fontSize: 18, fontWeight: 800, color: fg, margin: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <UserPlus size={16} color={GOLD} /> Crear cuenta
+                </h1>
+                <span />
               </div>
-              <p style={{ fontSize: 13, color: subtle, margin: '0 0 18px' }}>Regístrate para enviar tus remisiones al taller y seguir su estado</p>
 
               {registerSuccess ? (
                 <div style={{ textAlign: 'center', padding: '30px 0' }}>
@@ -584,7 +574,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess, mensajeInici
                   <div style={{ fontSize: 13, color: subtle }}>Te llevamos al inicio de sesión para que entres con tu cuenta...</div>
                 </div>
               ) : (
-                <form onSubmit={handleRegisterSubmit} noValidate style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                <form onSubmit={handleRegisterSubmit} noValidate style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px 12px' }}>
                   {/* Documento (PBI-15) */}
                   <div>
                     <label style={labelStyle}>Tipo de documento *</label>
@@ -606,7 +596,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess, mensajeInici
                     <ErrorTxt msg={erroresReg.documento} />
                   </div>
 
-                  <div style={{ gridColumn: 'span 2' }}>
+                  <div style={{ gridColumn: regTipoDoc === 'NIT' ? 'auto' : 'span 2' }}>
                     <label style={labelStyle}>{regTipoDoc === 'NIT' ? 'Razón social *' : 'Nombre completo *'}</label>
                     <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
                       <User size={14} color={subtle} style={{ position: 'absolute', left: 10 }} />
@@ -618,8 +608,8 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess, mensajeInici
 
                   {/* Empresa: persona a contactar (corrección de la instructora) */}
                   {regTipoDoc === 'NIT' && (
-                    <div style={{ gridColumn: 'span 2' }}>
-                      <label style={labelStyle}>Nombre de la persona a contactar *</label>
+                    <div>
+                      <label style={labelStyle}>Persona de contacto *</label>
                       <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
                         <User size={14} color={subtle} style={{ position: 'absolute', left: 10 }} />
                         <input type="text" maxLength={100} placeholder="Ej. María Gómez" value={regContacto}
@@ -674,7 +664,12 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess, mensajeInici
                     <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
                       <Lock size={14} color={subtle} style={{ position: 'absolute', left: 10 }} />
                       <input type={showRegPass ? 'text' : 'password'} autoComplete="new-password" maxLength={64} placeholder="••••••••" value={regPass}
-                        onChange={(e) => setRegPass(e.target.value)} onBlur={() => salirReg('contrasena')} style={inputStyle(erroresReg.contrasena, true, true)} />
+                        onChange={(e) => {
+                          setRegPass(e.target.value);
+                          // En tiempo real: apenas se tocó el campo, el mensaje se actualiza mientras escribe
+                          if (erroresReg.contrasena !== undefined) setErroresReg((x) => ({ ...x, contrasena: validarContrasenaNueva(e.target.value) }));
+                        }}
+                        onBlur={() => salirReg('contrasena')} style={inputStyle(erroresReg.contrasena, true, true)} />
                       <BotonOjo visible={showRegPass} onClick={() => setShowRegPass(!showRegPass)} />
                     </div>
                     <ErrorTxt msg={erroresReg.contrasena} />
@@ -690,24 +685,21 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess, mensajeInici
                     </div>
                     <ErrorTxt msg={erroresReg.confirmar} />
                   </div>
-                  <div style={{ gridColumn: 'span 2' }}><Reglas valor={regPass} /></div>
 
                   {/* CU_02.2.3: casilla desmarcada por defecto, con enlaces para leer cada documento */}
-                  <div style={{ gridColumn: 'span 2', marginTop: 4 }}>
-                    <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 12.5, lineHeight: 1.5, color: fg, cursor: 'pointer' }}>
+                  <div style={{ gridColumn: 'span 2', marginTop: 2 }}>
+                    <label style={{ display: 'block', textAlign: 'center', fontSize: 12, lineHeight: 1.5, color: fg, cursor: 'pointer' }}>
                       <input type="checkbox" checked={regAcepta} onChange={(e) => { setRegAcepta(e.target.checked); setErrorAcepta(''); }}
-                        style={{ marginTop: 3, width: 15, height: 15, accentColor: GOLD, flexShrink: 0 }} />
-                      <span>
-                        He leído y acepto los{' '}
-                        <button type="button" onClick={() => setLeyendoDoc(TERMINOS_Y_CONDICIONES)} style={enlaceDocStyle}>términos y condiciones</button>
-                        {' '}y la{' '}
-                        <button type="button" onClick={() => setLeyendoDoc(POLITICA_DATOS)} style={enlaceDocStyle}>política de tratamiento de datos personales</button>.
-                      </span>
+                        style={{ width: 15, height: 15, accentColor: GOLD, verticalAlign: 'middle', margin: '0 6px 2px 0' }} />
+                      Acepto los{' '}
+                      <button type="button" onClick={() => setLeyendoDoc(TERMINOS_Y_CONDICIONES)} style={enlaceDocStyle}>términos</button>
+                      {' '}y la{' '}
+                      <button type="button" onClick={() => setLeyendoDoc(POLITICA_DATOS)} style={enlaceDocStyle}>política de datos personales</button>.
                     </label>
                     {errorAcepta && <ErrorTxt msg={errorAcepta} />}
                   </div>
 
-                  <div style={{ gridColumn: 'span 2', marginTop: 6 }}>
+                  <div style={{ gridColumn: 'span 2', marginTop: 2 }}>
                     <BotonPrincipal deshabilitado={!regAcepta}><UserPlus size={15} /> Crear cuenta</BotonPrincipal>
                   </div>
                 </form>
@@ -720,11 +712,11 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess, mensajeInici
           {view === 'primer' && sesionTemporal && (
             <div style={{ padding: '8px 0' }}>
               <Volver />
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 4 }}>
                 <ShieldCheck size={20} color={GOLD} />
                 <h1 style={{ fontSize: 22, fontWeight: 800, color: fg, margin: 0 }}>Crea tu contraseña</h1>
               </div>
-              <p style={{ fontSize: 13, color: subtle, margin: '0 0 18px' }}>
+              <p style={{ fontSize: 13, color: subtle, margin: '0 0 18px', textAlign: 'center' }}>
                 Hola {sesionTemporal.usuario.nombre}. Entraste con la contraseña temporal que te llegó al correo.
                 Por seguridad, crea ahora tu propia contraseña para usar el sistema.
               </p>
@@ -739,7 +731,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess, mensajeInici
                       style={inputStyle(primerNueva && validarContrasenaNueva(primerNueva), true, true)} />
                     <BotonOjo visible={showPrimerNueva} onClick={() => setShowPrimerNueva(!showPrimerNueva)} />
                   </div>
-                  <Reglas valor={primerNueva} />
+                  {primerNueva && <ErrorTxt msg={validarContrasenaNueva(primerNueva)} />}
                 </div>
                 <div>
                   <label style={labelStyle}>Confirmar contraseña *</label>
@@ -762,13 +754,13 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess, mensajeInici
           {view === 'recover' && (
             <div style={{ padding: '8px 0' }}>
               <Volver />
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 4 }}>
                 <KeyRound size={18} color={GOLD} />
                 <h1 style={{ fontSize: 24, fontWeight: 800, color: fg, margin: 0 }}>
                   {paso === 'nueva' ? 'Nueva contraseña' : 'Recuperar contraseña'}
                 </h1>
               </div>
-              <p style={{ fontSize: 13, color: subtle, margin: '0 0 24px' }}>
+              <p style={{ fontSize: 13, color: subtle, margin: '0 0 24px', textAlign: 'center' }}>
                 {paso === 'correo' && 'Escribe el correo de tu cuenta y te enviaremos un código de 6 dígitos.'}
                 {paso === 'codigo' && <>Enviamos el código a <b style={{ color: fg }}>{recEmail.trim().toLowerCase()}</b>.</>}
                 {paso === 'nueva' && 'Crea una contraseña nueva. Al guardarla se cerrará tu sesión en todos los dispositivos.'}
@@ -826,10 +818,10 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess, mensajeInici
                     <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
                       <Lock size={15} color={subtle} style={{ position: 'absolute', left: 10 }} />
                       <input type={showNueva ? 'text' : 'password'} autoComplete="new-password" autoFocus maxLength={64} placeholder="••••••••" value={nueva}
-                        onChange={(e) => { setNueva(e.target.value); setErrorRec(''); }} style={inputStyle(null, true, true)} />
+                        onChange={(e) => { setNueva(e.target.value); setErrorRec(''); }} style={inputStyle(nueva ? validarContrasenaNueva(nueva) : null, true, true)} />
                       <BotonOjo visible={showNueva} onClick={() => setShowNueva(!showNueva)} />
                     </div>
-                    <Reglas valor={nueva} />
+                    {nueva && <ErrorTxt msg={validarContrasenaNueva(nueva)} />}
                   </div>
                   <div>
                     <label style={labelStyle}>Confirmar nueva contraseña</label>

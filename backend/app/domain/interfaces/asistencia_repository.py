@@ -11,7 +11,7 @@ class IAsistenciaRepository(ABC):
 
     @abstractmethod
     def abrir_dia(self, fecha: date) -> None:
-        """Crea la lista del día con los empleados Activos en 'No presente' (los que falten)."""
+        """Crea la lista del día con los empleados Activos (con su novedad si la tienen)."""
 
     @abstractmethod
     def listar(self, fecha: date) -> list[Asistencia]:
@@ -22,7 +22,24 @@ class IAsistenciaRepository(ABC):
 
     @abstractmethod
     def marcar(self, id_asistencia: str, estado: str, observacion: str | None, id_responsable: str) -> None:
-        """Cambia el estado del día (novedades) y la observación."""
+        """Cambia el estado del día (No presente / Presente) y la observación; quita la novedad del día."""
+
+    # ----- Novedades de varios días -----
+    @abstractmethod
+    def novedad_que_se_cruza(self, id_empleado: str, desde: date, hasta: date) -> dict | None:
+        """Otra novedad vigente del empleado que se cruza con ese rango (o None)."""
+
+    @abstractmethod
+    def crear_novedad(self, id_empleado: str, estado: str, desde: date, hasta: date,
+                      observacion: str | None, soporte_url: str | None, id_responsable: str) -> str:
+        """Guarda la novedad y la aplica a los días ya abiertos del rango. Devuelve su id."""
+
+    @abstractmethod
+    def soporte_de_novedad(self, id_novedad: str) -> str | None: ...
+
+    @abstractmethod
+    def cortar_novedad(self, id_novedad: str, desde: date) -> None:
+        """La novedad deja de aplicar desde esa fecha (los días ya abiertos vuelven a 'No presente')."""
 
     # ----- Horas (tramos entrada -> salida) -----
     @abstractmethod
@@ -31,7 +48,7 @@ class IAsistenciaRepository(ABC):
 
     @abstractmethod
     def tramo_abierto(self, id_asistencia: str) -> Marcacion | None:
-        """Tramo del día que todavía no tiene salida."""
+        """Tramo vigente del día que todavía no tiene salida."""
 
     @abstractmethod
     def registrar_salida(self, id_marcacion: str, hora: time | None, tipo_salida: str,
@@ -45,12 +62,5 @@ class IAsistenciaRepository(ABC):
     def obtener_marcacion(self, id_marcacion: str) -> Marcacion | None: ...
 
     @abstractmethod
-    def actualizar_marcacion(self, id_marcacion: str, hora_entrada: time, hora_salida: time | None,
-                             tipo_salida: str | None, motivo: str | None, id_responsable: str) -> None: ...
-
-    @abstractmethod
-    def eliminar_marcacion(self, id_marcacion: str) -> None: ...
-
-    @abstractmethod
-    def sin_salida(self) -> list[Marcacion]:
-        """Entradas de días anteriores que quedaron sin salida."""
+    def anular_marcacion(self, id_marcacion: str, motivo: str, id_responsable: str) -> None:
+        """Anula un horario mal registrado (no se borra: queda con el motivo)."""

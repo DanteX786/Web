@@ -8,7 +8,7 @@ TipoSalida = Literal["Fin de jornada", "Permiso"]
 
 
 class AsistenciaMarcar(BaseModel):
-    """Novedad del día completo (Permiso / Incapacidad / Vacaciones / No presente) y observación."""
+    """Quitar la novedad (No presente) o cambiar la observación del día."""
     estado: EstadoAsistencia
     observacion: str | None = Field(default=None, max_length=150)
 
@@ -23,16 +23,8 @@ class SalidaRegistrar(BaseModel):
     motivo: str | None = Field(default=None, max_length=150, description="Obligatorio si es Permiso")
 
 
-class EntradaTodos(BaseModel):
-    fecha: date | None = Field(default=None, description="Vacío = hoy (hora de Colombia)")
-    hora: time | None = Field(default=None, description="HH:MM. Vacío = ahora (solo hoy)")
-
-
-class MarcacionEditar(BaseModel):
-    hora_entrada: time
-    hora_salida: time | None = None
-    tipo_salida: TipoSalida | None = None
-    motivo: str | None = Field(default=None, max_length=150)
+class MarcacionAnular(BaseModel):
+    motivo: str = Field(min_length=5, max_length=150, description="Por qué se anula (ej. se registró por error)")
 
 
 class MarcacionRespuesta(BaseModel):
@@ -51,6 +43,10 @@ class MarcacionRespuesta(BaseModel):
     sin_salida: bool
     registrado_por: str | None
     registrado_por_nombre: str | None
+    anulada: bool
+    motivo_anulacion: str | None
+    anulada_por_nombre: str | None
+    fecha_anulacion: datetime | None
 
 
 class AsistenciaRespuesta(BaseModel):
@@ -69,4 +65,8 @@ class AsistenciaRespuesta(BaseModel):
     registrado_por_nombre: str | None
     en_taller: bool
     minutos_trabajados: int
+    id_novedad: str | None
+    novedad_desde: date | None
+    novedad_hasta: date | None
+    soporte_url: str | None
     marcaciones: list[MarcacionRespuesta]

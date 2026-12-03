@@ -5,7 +5,9 @@ import { api } from "../../../shared/utils/api";
  * Permiso / Incapacidad / Vacaciones son novedades del día completo (sin horas).
  */
 export type EstadoAsistencia = "No presente" | "Presente" | "Permiso" | "Incapacidad" | "Vacaciones";
-export const NOVEDADES: EstadoAsistencia[] = ["No presente", "Permiso", "Incapacidad", "Vacaciones"];
+/** Novedades que se registran desde un día hasta otro (ej. incapacidad de 3 días). */
+export const NOVEDADES: EstadoAsistencia[] = ["Permiso", "Incapacidad", "Vacaciones"];
+export const MAX_DIAS_NOVEDAD = 180;
 
 export type TipoSalida = "Fin de jornada" | "Permiso";
 
@@ -21,9 +23,14 @@ export interface Marcacion {
   tipo_salida: TipoSalida | null;
   motivo: string | null;
   minutos: number;
-  sin_salida: boolean;           // día anterior sin salida: hay que corregirlo
+  sin_salida: boolean;           // día anterior sin salida
   registrado_por: string | null;
   registrado_por_nombre: string | null;
+  /** Un horario no se edita ni se borra: se anula con motivo y queda como constancia. */
+  anulada: boolean;
+  motivo_anulacion: string | null;
+  anulada_por_nombre: string | null;
+  fecha_anulacion: string | null;
 }
 
 export interface Asistencia {
@@ -38,8 +45,13 @@ export interface Asistencia {
   fecha_registro: string;        // ISO
   registrado_por: string | null;
   registrado_por_nombre: string | null;
-  en_taller: boolean;            // tiene una entrada de hoy sin salida
+  en_taller: boolean;            // tiene una entrada vigente de hoy sin salida
   minutos_trabajados: number;
+  /** Novedad de varios días a la que pertenece este día. */
+  id_novedad: string | null;
+  novedad_desde: string | null;  // "YYYY-MM-DD"
+  novedad_hasta: string | null;
+  soporte_url: string | null;    // foto o PDF de soporte (incapacidad, etc.)
   marcaciones: Marcacion[];
 }
 
@@ -48,13 +60,19 @@ export const asistenciaService = {
   delDia: (fecha?: string) =>
     api.get<Asistencia[]>("/asistencia", { params: { fecha: fecha || undefined } }).then((r) => r.data),
 
-  /** Entradas de días anteriores que quedaron sin salida. */
-  sinSalida: () =>
-    api.get<Marcacion[]>("/asistencia/sin-salida").then((r) => r.data),
-
-  /** Novedad del día completo (o volver a No presente) y observación. */
+  /** Quitar la novedad (No presente) o cambiar solo la observación del día. */
   marcar: (id: string, estado: EstadoAsistencia, observacion?: string | null) =>
     api.patch<Asistencia>(`/asistencia/${id}`, { estado, observacion: observacion ?? null }).then((r) => r.data),
+
+  /** Permiso / Incapacidad / Vacaciones desde ese día hasta "hasta", con soporte opcional. */
+  registrarNovedad: (id: string, datos: { estado: EstadoAsistencia; hasta: string; observacion?: string | null; archivo?: File | null }) => {
+    const form = new FormData();
+    form.append("estado", datos.estado);
+    form.append("hasta", datos.hasta);
+    if (datos.observacion) form.append("observacion", datos.observacion);
+    if (datos.archivo) form.append("archivo", datos.archivo);
+    return api.post<Asistencia>(`/asistencia/${id}/novedad`, form).then((r) => r.data);
+  },
 
   /** hora "HH:MM" (vacío = ahora, solo hoy). */
   entrada: (id: string, hora?: string | null) =>
@@ -63,12 +81,11 @@ export const asistenciaService = {
   salida: (id: string, datos: { hora?: string | null; tipo_salida: TipoSalida; motivo?: string | null }) =>
     api.post<Asistencia>(`/asistencia/${id}/salida`, { ...datos, hora: datos.hora || null }).then((r) => r.data),
 
-  entradaTodos: (fecha: string | undefined, hora?: string | null) =>
-    api.post<Asistencia[]>("/asistencia/entrada-todos", { fecha: fecha || null, hora: hora || null }).then((r) => r.data),
+  /** Entrada a la hora actual de todos los que están "No presente" hoy. */
+  entradaTodos: () =>
+    api.post<Asistencia[]>("/asistencia/entrada-todos").then((r) => r.data),
 
-  editarMarcacion: (id: string, datos: { hora_entrada: string; hora_salida?: string | null; tipo_salida?: TipoSalida | null; motivo?: string | null }) =>
-    api.put<Asistencia>(`/asistencia/marcaciones/${id}`, datos).then((r) => r.data),
-
-  eliminarMarcacion: (id: string) =>
-    api.delete(`/asistencia/marcaciones/${id}`).then((r) => r.data as Asistencia),
+  /** Anula un horario mal registrado (no se borra: queda con el motivo). */
+  anularMarcacion: (id: string, motivo: string) =>
+    api.post<Asistencia>(`/asistencia/marcaciones/${id}/anular`, { motivo }).then((r) => r.data),
 };

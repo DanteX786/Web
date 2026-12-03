@@ -510,6 +510,8 @@ export const ProduccionView: React.FC<ProduccionViewProps> = ({ dark = false }) 
 
   const totalPaginas = Math.max(1, Math.ceil(filtradas.length / POR_PAGINA));
   const visibles = filtradas.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
+  // Si la página actual queda vacía (se borró o filtró), vuelve a la última con datos
+  useEffect(() => { if (pagina > totalPaginas) setPagina(totalPaginas); }, [pagina, totalPaginas]);
 
   /** Exporta las producciones de la tabla (con la búsqueda y el filtro aplicados, todas las páginas). */
   const descargarExcel = () => exportarExcel({
@@ -606,7 +608,10 @@ export const ProduccionView: React.FC<ProduccionViewProps> = ({ dark = false }) 
         ))}
       </TableShell>
 
-      <Paginacion pagina={pagina} total={totalPaginas} registros={filtradas.length} porPagina={POR_PAGINA} onCambiar={setPagina} dark={dark} />
+      {/* La paginación solo aparece cuando hay más de 8 registros */}
+      {totalPaginas > 1 && (
+        <Paginacion pagina={pagina} total={totalPaginas} registros={filtradas.length} porPagina={POR_PAGINA} onCambiar={setPagina} dark={dark} />
+      )}
 
       {/* ============ DETALLE: TALLAS Y TAREAS ============ */}
       {detalle && modo === 'ver' && (
