@@ -10,6 +10,8 @@ from app.infrastructure.repositories.asistencia_repository import AsistenciaRepo
 from app.infrastructure.repositories.produccion_repository import ProduccionRepository
 from app.infrastructure.repositories.registro_diario_repository import RegistroDiarioRepository
 from app.infrastructure.repositories.seguimiento_repository import SeguimientoRepository
+from app.presentation.dependencies.ventas_dependencies import get_storage
+from app.domain.interfaces.archivo_storage import IArchivoStorage
 
 
 def get_produccion_service(db: Session = Depends(get_db)) -> ProduccionService:
@@ -24,5 +26,7 @@ def get_seguimiento_service(db: Session = Depends(get_db)) -> SeguimientoService
     return SeguimientoService(SeguimientoRepository(db))
 
 
-def get_asistencia_service(db: Session = Depends(get_db)) -> AsistenciaService:
-    return AsistenciaService(AsistenciaRepository(db))
+def get_asistencia_service(db: Session = Depends(get_db),
+                           storage: IArchivoStorage = Depends(get_storage)) -> AsistenciaService:
+    # storage: donde se guardan los soportes (fotos / PDF) de las novedades
+    return AsistenciaService(AsistenciaRepository(db), storage)

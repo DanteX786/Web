@@ -42,8 +42,11 @@ export const REGLAS_CONTRASENA: { texto: string; cumple: (c: string) => boolean 
 export function validarContrasenaNueva(c: string): string | null {
   if (!c) return "Ingresa una contraseña.";
   if (c.length > 64) return "Máximo 64 caracteres.";
-  const falla = REGLAS_CONTRASENA.find((r) => !r.cumple(c));
-  return falla ? `La contraseña necesita: ${falla.texto.toLowerCase()}.` : null;
+  // Dice de una vez TODO lo que le falta (ej. "La contraseña debe tener: una mayúscula, un número y un carácter especial")
+  const faltan = REGLAS_CONTRASENA.filter((r) => !r.cumple(c)).map((r) => r.texto.toLowerCase());
+  if (faltan.length === 0) return null;
+  const lista = faltan.length === 1 ? faltan[0] : `${faltan.slice(0, -1).join(", ")} y ${faltan[faltan.length - 1]}`;
+  return `La contraseña debe tener: ${lista}.`;
 }
 
 export const validarConfirmacion = (c: string, conf: string) =>

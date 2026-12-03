@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle, Eye, EyeOff, KeyRound, Loader2, Lock, Moon, ShieldCheck, Sun, AlertTriangle } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, Loader2, Lock, Moon, ShieldCheck, Sun, AlertTriangle } from 'lucide-react';
 import { toast } from 'sonner';
 
 import logo_blanco from '../../../../public/images/logo blanco.png';
 import logo_negro from '../../../../public/images/logo negro.png';
 
 import { authService, guardarSesion, nombreTipoDocumento, type InvitacionInfo, type Usuario } from '../services/authService';
-import { REGLAS_CONTRASENA, validarConfirmacion, validarContrasenaNueva } from '../utils/validaciones';
+import { validarConfirmacion, validarContrasenaNueva } from '../utils/validaciones';
 import { mensajeError } from '../../../shared/utils/api';
 import { POLITICA_DATOS, TERMINOS_Y_CONDICIONES, type DocumentoLegal } from '../utils/documentosLegales';
 import { DocumentoLegalModal } from './DocumentoLegalModal';
@@ -14,7 +14,6 @@ import { DocumentoLegalModal } from './DocumentoLegalModal';
 const GOLD = '#C9A227';
 const GOLD_LIGHT = '#E6B84A';
 const DANGER = '#DC3545';
-const SUCCESS = '#28A745';
 const FONT = 'Montserrat, sans-serif';
 
 interface Props {
@@ -158,9 +157,14 @@ export const ActivarCuentaView: React.FC<Props> = ({ token, onActivada, onIrALog
                     <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
                       <Lock size={14} color={subtle} style={{ position: 'absolute', left: 10 }} />
                       <input type={ver1 ? 'text' : 'password'} autoComplete="new-password" autoFocus maxLength={64} placeholder="••••••••"
-                        value={contrasena} onChange={(e) => { setContrasena(e.target.value); setError(''); }} style={input} />
+                        value={contrasena} onChange={(e) => { setContrasena(e.target.value); setError(''); }}
+                        style={{ ...input, ...(contrasena && validarContrasenaNueva(contrasena) ? { border: `1px solid ${DANGER}` } : {}) }} />
                       {ojo(ver1, () => setVer1(!ver1))}
                     </div>
+                    {/* En tiempo real: dice en rojo todo lo que le falta a la contraseña */}
+                    {contrasena && validarContrasenaNueva(contrasena) && (
+                      <div style={{ color: DANGER, fontSize: 11, fontWeight: 600, marginTop: 4 }}>{validarContrasenaNueva(contrasena)}</div>
+                    )}
                   </div>
                   <div>
                     <label style={label}>Confirmar contraseña *</label>
@@ -173,20 +177,9 @@ export const ActivarCuentaView: React.FC<Props> = ({ token, onActivada, onIrALog
                     </div>
                   </div>
 
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
-                    {REGLAS_CONTRASENA.map((r) => {
-                      const ok = r.cumple(contrasena);
-                      return (
-                        <div key={r.texto} style={{ fontSize: 11, color: ok ? SUCCESS : subtle, display: 'flex', alignItems: 'center', gap: 4 }}>
-                          <CheckCircle size={12} color={ok ? SUCCESS : subtle} /> {r.texto}
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 12, color: fg, cursor: 'pointer' }}>
+                  <label style={{ display: 'block', textAlign: 'center', fontSize: 12, lineHeight: 1.6, color: fg, cursor: 'pointer' }}>
                     <input type="checkbox" checked={acepta} onChange={(e) => { setAcepta(e.target.checked); setError(''); }}
-                      style={{ marginTop: 2, accentColor: GOLD }} />
+                      style={{ accentColor: GOLD, verticalAlign: 'middle', margin: '0 6px 2px 0' }} />
                     <span>
                       He leído y acepto los{' '}
                       <button type="button" onClick={() => setLeyendo(TERMINOS_Y_CONDICIONES)} style={{ background: 'none', border: 'none', padding: 0, color: GOLD, fontWeight: 700, cursor: 'pointer', textDecoration: 'underline', fontSize: 'inherit', fontFamily: FONT }}>términos y condiciones</button>{' '}
