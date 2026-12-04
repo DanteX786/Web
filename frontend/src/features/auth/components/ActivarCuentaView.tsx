@@ -30,7 +30,13 @@ interface Props {
  * Crea su contraseña, acepta los términos y la política de datos (CU_02.2.3) y entra de una vez.
  */
 export const ActivarCuentaView: React.FC<Props> = ({ token, onActivada, onIrALogin }) => {
-  const [dark, setDark] = useState(false);
+  // Mismo modo claro/oscuro que el resto (landing, inicio de sesión y aplicativo)
+  const [dark, setDark] = useState<boolean>(() => {
+    try { return localStorage.getItem('landing-oscuro') === '1'; } catch { return false; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('landing-oscuro', dark ? '1' : '0'); } catch { /* sin almacenamiento */ }
+  }, [dark]);
   const [info, setInfo] = useState<InvitacionInfo | null>(null);
   const [errorEnlace, setErrorEnlace] = useState('');
   const [cargando, setCargando] = useState(true);

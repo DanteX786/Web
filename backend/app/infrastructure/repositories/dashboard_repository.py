@@ -81,6 +81,34 @@ class DashboardRepository(IDashboardRepository):
              GROUP BY fecha_compra
         """, {"desde": desde, "hasta": hasta})
 
+    # ------------------------------------------------------------------ ingresos por remisión
+    # Una fila por remisión entregada. "valor" es el precio total de su remisión de entrega;
+    # "pagado" es lo que ya está marcado como Pagada. No se mezclan compras ni otros gastos.
+    _SQL_INGRESOS = """
+        SELECT id_remision,
+               MIN(cliente) AS cliente,
+               MAX(fecha_finalizacion) AS fecha,
+               SUM(cantidad_entregada) AS prendas,
+               SUM(precio_total) AS valor,
+               SUM(CASE WHEN estado = 'Pagada' THEN precio_total ELSE 0 END) AS pagado
+          FROM vw_ventas
+         WHERE {filtro}
+         GROUP BY id_remision
+         ORDER BY fecha DESC, id_remision DESC
+    """
+
+    def ingresos_por_remision(self, desde: date, hasta: date) -> list[dict]:
+        return self._filas(self._SQL_INGRESOS.format(filtro="fecha_finalizacion BETWEEN :desde AND :hasta"),
+                           {"desde": desde, "hasta": hasta})
+
+    def ingresos_de_remisiones(self, ids: list[str]) -> list[dict]:
+        if not ids:
+            return []
+        return self._filas(self._SQL_INGRESOS.format(filtro="id_remision = ANY(:ids)"), {"ids": list(ids)})
+
+    def ultimas_remisiones_entregadas(self, limite: int) -> list[dict]:
+        return self._filas(self._SQL_INGRESOS.format(filtro="TRUE") + " LIMIT :limite", {"limite": limite})
+
     def unidades_por_dia(self, desde: date, hasta: date) -> list[dict]:
         return self._filas("""
             SELECT fecha::date AS fecha, SUM(cantidad) AS unidades

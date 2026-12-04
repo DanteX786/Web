@@ -54,7 +54,6 @@ export default function MainLayout({
   // Estado inicial de los menús (todos cerrados por defecto)
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
     configuracion: false,
-    usuarios: false,
     ventas: false,
     compras: false,
     produccion: false
@@ -332,6 +331,7 @@ export default function MainLayout({
 
           {/* PROCESO DE VENTAS */}
           {renderAccordionGroup("ventas", "Ventas", ShoppingCart, [
+            { id: "clientes", label: "Clientes", icon: User },
             { id: "remisiones", label: "Remisiones", icon: FileText },
             { id: "remisionEntrega", label: "Remisiones de Entrega", icon: Truck }
           ])}
@@ -351,17 +351,14 @@ export default function MainLayout({
             { id: "registroDiario", label: "Registro Diario", icon: ClipboardList },
             { id: "registroDiarioEmpleado", label: "Registro Empleado", icon: UserCheck },
             { id: "asistencia", label: "Asistencia", icon: CalendarCheck },
+            { id: "empleados", label: "Empleados", icon: Users },
             { id: "tiposMaquinaria", label: "Máquinas", icon: Wrench, seccion: "Parámetros" },
             { id: "procesos", label: "Procesos", icon: ListChecks, seccion: "Parámetros" },
             { id: "catalogoPiezas", label: "Tipos de Pieza", icon: Scissors, seccion: "Parámetros" }
           ])}
 
-          {/* PROCESO DE USUARIOS (módulo propio: listado maestro, empleados y clientes) */}
-          {renderAccordionGroup("usuarios", "Usuarios", UsersRound, [
-            { id: "usuarios", label: "Usuarios", icon: UsersRound },
-            { id: "empleados", label: "Empleados", icon: Users },
-            { id: "clientes", label: "Clientes", icon: User }
-          ])}
+          {/* USUARIOS: módulo solo (tabla maestra de empleados y clientes) */}
+          {renderNavBtn("usuarios", "Usuarios", UsersRound)}
 
           {/* PROCESO DE CONFIGURACIÓN (al final) */}
           {renderAccordionGroup("configuracion", "Configuración", SlidersHorizontal, [
