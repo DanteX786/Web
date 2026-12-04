@@ -28,6 +28,19 @@ class IDashboardRepository(ABC):
     @abstractmethod
     def compras_por_dia(self, desde: date, hasta: date) -> list[dict]: ...
 
+    # ---- Ingresos por remisión (una fila por remisión entregada)
+    @abstractmethod
+    def ingresos_por_remision(self, desde: date, hasta: date) -> list[dict]:
+        """Remisiones entregadas en el rango: valor, lo pagado, prendas y fecha de entrega."""
+
+    @abstractmethod
+    def ingresos_de_remisiones(self, ids: list[str]) -> list[dict]:
+        """Las mismas columnas, solo para las remisiones pedidas."""
+
+    @abstractmethod
+    def ultimas_remisiones_entregadas(self, limite: int) -> list[dict]:
+        """Las últimas remisiones entregadas (la más reciente primero)."""
+
     @abstractmethod
     def unidades_por_dia(self, desde: date, hasta: date) -> list[dict]: ...
 

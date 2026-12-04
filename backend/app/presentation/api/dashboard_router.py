@@ -9,6 +9,8 @@ from app.presentation.schemas.dashboard_schema import (
     ClientesRespuesta,
     DineroRespuesta,
     EmpleadosRespuesta,
+    IngresosRespuesta,
+    RemisionEntregada,
     Movimiento,
     ProduccionRespuesta,
     TipoPeriodo,
@@ -56,6 +58,27 @@ def atencion(service: DashboardService = Depends(get_dashboard_service)):
 def dinero(f: FiltroPeriodo = Depends(filtro_periodo),
            service: DashboardService = Depends(get_dashboard_service)):
     return _consultar(service.dinero, f)
+
+
+@router.get("/ingresos", response_model=IngresosRespuesta,
+            summary="Ingresos por remisiones entregadas: por periodo, por remisiones elegidas o por las últimas N")
+def ingresos(f: FiltroPeriodo = Depends(filtro_periodo),
+             remisiones: list[str] | None = Query(None, max_length=50,
+                                                  description="IDs de remisiones a sumar (manda sobre el periodo)"),
+             ultimas: int | None = Query(None, ge=1, le=50,
+                                         description="Las últimas N remisiones entregadas (manda sobre el periodo)"),
+             service: DashboardService = Depends(get_dashboard_service)):
+    try:
+        return service.ingresos(f.periodo, anio=f.anio, numero=f.numero, remisiones=remisiones, ultimas=ultimas)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+
+
+@router.get("/remisiones-entregadas", response_model=list[RemisionEntregada],
+            summary="Remisiones ya entregadas (la más reciente primero), para elegirlas en el dashboard")
+def remisiones_entregadas(limite: int = Query(200, ge=1, le=500),
+                          service: DashboardService = Depends(get_dashboard_service)):
+    return service.remisiones_entregadas(limite)
 
 
 @router.get("/produccion", response_model=ProduccionRespuesta,

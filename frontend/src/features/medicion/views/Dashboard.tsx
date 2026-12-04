@@ -3,14 +3,16 @@ import {
   LayoutDashboard,
   Box,
   AlertTriangle,
-  ShoppingCart,
   ShoppingBag,
   Scissors,
   TrendingUp,
   FileText,
   Truck,
   Wallet,
-  PiggyBank,
+  Hourglass,
+  Calculator,
+  Search,
+  X,
   CheckCircle2,
   Clock,
   CalendarClock,
@@ -30,7 +32,9 @@ import {
   dashboardService,
   type Atencion,
   type Clientes,
-  type Dinero,
+  type Ingresos,
+  type FiltroIngresos,
+  type RemisionEntregada,
   type Empleados,
   type Indicador,
   type Produccion,
@@ -55,6 +59,7 @@ const SUCCESS = '#28A745';
 const BLUE = '#4A90E2';
 const PURPLE = '#9B6DFF';
 const DANGER = '#DC3545';
+const ORANGE = '#FD7E14';
 
 // ==========================================
 // FILTROS DE TIEMPO (los mismos en el filtro general y en cada sección)
@@ -151,14 +156,14 @@ export const DashboardPage: React.FC<DashboardProps> = ({ dark = false, onNavega
   // Filtro general (arriba): null = "Ninguno". Si tiene valor, manda sobre todas las secciones.
   const [filtroGeneral, setFiltroGeneral] = useState<FiltroPeriodo | null>(null);
   // Filtro propio de cada sección (se usa cuando el general está en "Ninguno")
-  const [periodoDinero, setPeriodoDinero] = useState<FiltroPeriodo>(() => filtroActual('trimestre'));
+  const [periodoIngresos, setPeriodoIngresos] = useState<FiltroPeriodo>(() => filtroActual('trimestre'));
   const [periodoProduccion, setPeriodoProduccion] = useState<FiltroPeriodo>(() => filtroActual('trimestre'));
   const [periodoEmpleados, setPeriodoEmpleados] = useState<FiltroPeriodo>(() => filtroActual('trimestre'));
   const [periodoClientes, setPeriodoClientes] = useState<FiltroPeriodo>(() => filtroActual('trimestre'));
   const [anios, setAnios] = useState<number[]>([ANIO_ACTUAL]);
   const usarGeneral = filtroGeneral !== null;
   const efectivo = (propio: FiltroPeriodo): FiltroPeriodo => filtroGeneral ?? propio;
-  const pDinero = efectivo(periodoDinero);
+  const pIngresos = efectivo(periodoIngresos);
   const pProduccion = efectivo(periodoProduccion);
   const pEmpleados = efectivo(periodoEmpleados);
   const pClientes = efectivo(periodoClientes);
@@ -168,7 +173,18 @@ export const DashboardPage: React.FC<DashboardProps> = ({ dark = false, onNavega
     setFiltroGeneral(actual => (tipo === null ? null : conTipo(actual ?? filtroActual(tipo), tipo)));
 
   const [atencion, setAtencion] = useState<Atencion | null>(null);
-  const [dinero, setDinero] = useState<Dinero | null>(null);
+  // Ingresos: por periodo o por remisiones (las últimas N o unas elegidas)
+  const [modoIngresos, setModoIngresos] = useState<'periodo' | 'remisiones'>('periodo');
+  const [cantidadUltimas, setCantidadUltimas] = useState<number | 'elegir'>(10);
+  const [elegidas, setElegidas] = useState<string[]>([]);
+  const [selectorAbierto, setSelectorAbierto] = useState(false);
+  const [entregadas, setEntregadas] = useState<RemisionEntregada[] | null>(null);
+  const [ingresos, setIngresos] = useState<Ingresos | null>(null);
+  const filtroIngresos: FiltroIngresos =
+    modoIngresos === 'periodo' ? { modo: 'periodo', periodo: pIngresos }
+      : cantidadUltimas === 'elegir' ? { modo: 'elegidas', ids: elegidas }
+      : { modo: 'ultimas', cantidad: cantidadUltimas };
+  const sinElegir = filtroIngresos.modo === 'elegidas' && filtroIngresos.ids.length === 0;
   const [produccion, setProduccion] = useState<Produccion | null>(null);
   const [empleados, setEmpleados] = useState<Empleados | null>(null);
   const [clientes, setClientes] = useState<Clientes | null>(null);
@@ -197,7 +213,17 @@ export const DashboardPage: React.FC<DashboardProps> = ({ dark = false, onNavega
 
   useEffect(() => { dashboardService.anios().then(a => setAnios(a.length ? a : [ANIO_ACTUAL])).catch(() => undefined); }, [recargar]);
   /* eslint-disable react-hooks/exhaustive-deps -- se recarga cuando cambia el periodo (su clave) */
-  useEffect(() => { dashboardService.dinero(pDinero).then(setDinero).catch(avisarError); }, [clave(pDinero), recargar]);
+  useEffect(() => {
+    if (sinElegir) { setIngresos(null); return; }
+    setIngresos(null);
+    dashboardService.ingresos(filtroIngresos).then(setIngresos).catch(avisarError);
+  }, [JSON.stringify(filtroIngresos), recargar]);
+  // La lista de remisiones entregadas solo se pide cuando se van a elegir
+  useEffect(() => {
+    if (cantidadUltimas === 'elegir' && modoIngresos === 'remisiones' && entregadas === null) {
+      dashboardService.remisionesEntregadas().then(setEntregadas).catch(avisarError);
+    }
+  }, [cantidadUltimas, modoIngresos]);
   useEffect(() => { dashboardService.produccion(pProduccion).then(setProduccion).catch(avisarError); }, [clave(pProduccion), recargar]);
   useEffect(() => { dashboardService.empleados(pEmpleados).then(setEmpleados).catch(avisarError); }, [clave(pEmpleados), recargar]);
   useEffect(() => { dashboardService.clientes(pClientes).then(setClientes).catch(avisarError); }, [clave(pClientes), recargar]);
@@ -219,7 +245,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({ dark = false, onNavega
             </div>
             <div>
               <h1 style={{ fontSize: '24px', fontWeight: 800, margin: 0, color: textColor, fontFamily: 'Montserrat, sans-serif' }}>Dashboard General</h1>
-              <p style={{ fontSize: '13px', color: textSecColor, margin: '4px 0 0 0', fontFamily: 'Montserrat, sans-serif' }}>Resumen del taller: lo pendiente, ingresos y gastos, la producción, los empleados y los clientes.</p>
+              <p style={{ fontSize: '13px', color: textSecColor, margin: '4px 0 0 0', fontFamily: 'Montserrat, sans-serif' }}>Resumen del taller: lo pendiente, los ingresos por remisiones, la producción, los empleados y los clientes.</p>
             </div>
           </div>
           <button
@@ -269,8 +295,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({ dark = false, onNavega
         </div>
 
         {/* FILA 1: REQUIERE ATENCIÓN (estado de hoy, sin periodo) */}
-        <section>
-          <TituloFila titulo="Requiere atención hoy" descripcion="Haz clic en una tarjeta para ir al módulo." textColor={textColor} textSecColor={textSecColor} />
+        <section style={estiloSeccion('atencion', dark)}>
+          <TituloFila seccion="atencion" titulo="Requiere atención hoy" descripcion="Haz clic en una tarjeta para ir al módulo." textColor={textColor} textSecColor={textSecColor} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '16px' }}>
             <KpiCard
               {...tema}
@@ -341,54 +367,96 @@ export const DashboardPage: React.FC<DashboardProps> = ({ dark = false, onNavega
           </div>
         </section>
 
-        {/* FILA 2: INGRESOS Y GASTOS */}
-        <section>
-          <TituloFila titulo="Ingresos y gastos" descripcion={descPeriodo(dinero?.periodo)} textColor={textColor} textSecColor={textSecColor}>
-            <SelectorPeriodo valor={pDinero} onChange={setPeriodoDinero} anios={anios} bloqueado={usarGeneral} {...tema} />
+        {/* FILA 2: INGRESOS POR REMISIONES (solo lo que entra por las remisiones entregadas; no se restan gastos) */}
+        <section style={estiloSeccion('ingresos', dark)}>
+          <TituloFila seccion="ingresos" titulo="Ingresos por remisiones"
+            descripcion={modoIngresos === 'periodo' ? descPeriodo(ingresos?.periodo ?? undefined) : (sinElegir ? 'Elige las remisiones' : ingresos?.etiqueta)}
+            textColor={textColor} textSecColor={textSecColor}>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+              <Segmentado {...tema} valor={modoIngresos} onChange={(v) => { setModoIngresos(v); setSelectorAbierto(false); }}
+                opciones={[{ value: 'periodo', label: 'Por periodo' }, { value: 'remisiones', label: 'Por remisiones' }]} />
+              {modoIngresos === 'periodo' ? (
+                <SelectorPeriodo valor={pIngresos} onChange={setPeriodoIngresos} anios={anios} bloqueado={usarGeneral} {...tema} />
+              ) : (
+                <>
+                  <select aria-label="Qué remisiones" value={String(cantidadUltimas)}
+                    onChange={(e) => {
+                      const v = e.target.value === 'elegir' ? 'elegir' : Number(e.target.value);
+                      setCantidadUltimas(v);
+                      setSelectorAbierto(v === 'elegir' && elegidas.length === 0);
+                    }}
+                    style={estiloSelect(tema)}>
+                    {[1, 5, 10, 20].map(n => <option key={n} value={n}>{n === 1 ? 'Última remisión entregada' : `Últimas ${n} remisiones`}</option>)}
+                    <option value="elegir">Elegir remisiones…</option>
+                  </select>
+                  {cantidadUltimas === 'elegir' && (
+                    <button onClick={() => setSelectorAbierto(a => !a)} style={{ ...estiloSelect(tema), display: 'inline-flex', alignItems: 'center', gap: '6px', borderColor: `${GOLD}80` }}>
+                      <Search size={13} color={GOLD} /> {elegidas.length ? `${elegidas.length} elegida${elegidas.length === 1 ? '' : 's'}` : 'Elegir'}
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
           </TituloFila>
+
+          {modoIngresos === 'remisiones' && cantidadUltimas === 'elegir' && selectorAbierto && (
+            <SelectorRemisiones {...tema} lista={entregadas} elegidas={elegidas} onChange={setElegidas} onCerrar={() => setSelectorAbierto(false)} />
+          )}
+
+          {sinElegir ? (
+            <div style={{ background: cardBg, border: `1px dashed ${GOLD}80`, borderRadius: '16px', padding: '28px', textAlign: 'center', fontSize: '13px', color: textSecColor }}>
+              Elige una o varias remisiones entregadas para ver cuánto suman.
+            </div>
+          ) : (<>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px', marginBottom: '20px' }}>
-            <KpiCard {...tema} titulo="Ventas" valor={dinero ? pesos(dinero.facturado.valor) : '—'}
-              subtitulo="Valor de las prendas entregadas"
+            <KpiCard {...tema} titulo="Ingresos" valor={ingresos ? pesos(ingresos.ingresos.valor) : '—'}
+              subtitulo="Valor de las remisiones entregadas"
               icono={<TrendingUp style={{ width: '20px', height: '20px', color: SUCCESS }} />} colorFondo={`${SUCCESS}20`}
-              badge={<Variacion indicador={dinero?.facturado} periodo={pDinero.tipo} />} />
-            <KpiCard {...tema} titulo="Pagos recibidos" valor={dinero ? pesos(dinero.cobrado.valor) : '—'}
-              subtitulo={dinero ? (dinero.cobrado.pendiente > 0 ? `Falta cobrar ${pesos(dinero.cobrado.pendiente)}` : 'Todas las ventas están pagas') : ''}
+              badge={modoIngresos === 'periodo' ? <Variacion indicador={ingresos?.ingresos} periodo={pIngresos.tipo} /> : undefined} />
+            <KpiCard {...tema} titulo="Pagado" valor={ingresos ? pesos(ingresos.pagado.valor) : '—'}
+              subtitulo={ingresos ? `${porcentaje(ingresos.pagado.valor, ingresos.ingresos.valor)} de los ingresos` : ''}
               icono={<CheckCircle2 style={{ width: '20px', height: '20px', color: GOLD }} />} colorFondo={`${GOLD}20`}
-              badge={<Variacion indicador={dinero?.cobrado} periodo={pDinero.tipo} />} />
-            <KpiCard {...tema} titulo="Gastos en insumos" valor={dinero ? pesos(dinero.gastos_compras.valor) : '—'}
-              subtitulo={dinero ? `${dinero.gastos_compras.compras} compra${dinero.gastos_compras.compras === 1 ? '' : 's'} de insumos` : ''}
-              icono={<ShoppingCart style={{ width: '20px', height: '20px', color: BLUE }} />} colorFondo={`${BLUE}20`}
-              badge={<Variacion indicador={dinero?.gastos_compras} periodo={pDinero.tipo} subirEsMalo />}
-              onClick={() => ir('compras')} />
-            <KpiCard {...tema} titulo="Balance" valor={dinero ? pesos(dinero.ganancia.valor) : '—'}
-              subtitulo="Ventas menos gastos en insumos"
-              icono={<PiggyBank style={{ width: '20px', height: '20px', color: PURPLE }} />} colorFondo={`${PURPLE}20`}
-              badge={<Variacion indicador={dinero?.ganancia} periodo={pDinero.tipo} />} />
+              badge={modoIngresos === 'periodo' ? <Variacion indicador={ingresos?.pagado} periodo={pIngresos.tipo} /> : undefined} />
+            <KpiCard {...tema} titulo="Pendiente de pago" valor={ingresos ? pesos(ingresos.pendiente.valor) : '—'}
+              subtitulo={!ingresos ? '' : ingresos.pendiente.remisiones === 0 ? 'Todo está pagado'
+                : `${ingresos.pendiente.remisiones} remisión${ingresos.pendiente.remisiones === 1 ? '' : 'es'} sin pagar completa${ingresos.pendiente.remisiones === 1 ? '' : 's'}`}
+              icono={<Hourglass style={{ width: '20px', height: '20px', color: ORANGE }} />} colorFondo={`${ORANGE}20`}
+              onClick={() => ir('remisionEntrega')} />
+            <KpiCard {...tema} titulo="Promedio por remisión"
+              valor={ingresos && ingresos.promedio_por_remision !== null ? pesos(ingresos.promedio_por_remision) : '—'}
+              subtitulo={ingresos ? `${numero(ingresos.remisiones)} remisión${ingresos.remisiones === 1 ? '' : 'es'} · ${numero(ingresos.prendas)} prendas` : ''}
+              icono={<Calculator style={{ width: '20px', height: '20px', color: BLUE }} />} colorFondo={`${BLUE}20`} />
           </div>
-          <GraficaCard {...tema}
-            titulo="Ventas vs. gastos en insumos"
-            valor={dinero ? pesos(dinero.facturado.valor - dinero.gastos_compras.valor) : '—'}
-            etiquetaValor="de diferencia en el periodo"
-            porcentaje={!dinero ? '...' : dinero.ganancia.valor >= 0 ? 'Ganancia' : 'Pérdida'}
-            colorBadge={!dinero || dinero.ganancia.valor >= 0 ? SUCCESS : DANGER}
-          >
-            {dinero && (
-              <BarChartDoble
-                etiquetas={dinero.grafica.etiquetas}
-                series={[
-                  { nombre: 'Ventas', valores: dinero.grafica.facturado, color: SUCCESS },
-                  { nombre: 'Gastos', valores: dinero.grafica.compras, color: BLUE },
-                ]}
-                ejeX={dinero.periodo.unidad_tramo} ejeY="Pesos ($)"
-                dark={dark}
-              />
-            )}
-          </GraficaCard>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: '20px' }}>
+            <GraficaCard {...tema}
+              titulo={`Ingresos por ${(ingresos?.grafica.unidad ?? 'periodo').toLowerCase()}`}
+              valor={ingresos ? pesos(ingresos.ingresos.valor) : '—'}
+              etiquetaValor="en total"
+              porcentaje={ingresos ? `${porcentaje(ingresos.pagado.valor, ingresos.ingresos.valor)} pagado` : '...'}
+              colorBadge={SUCCESS}
+            >
+              {!ingresos ? <SinDatos texto="Cargando..." dark={dark} />
+                : ingresos.remisiones === 0 ? <SinDatos texto="No hay remisiones entregadas en este periodo" dark={dark} />
+                : (
+                  <BarChartDoble
+                    etiquetas={ingresos.grafica.etiquetas}
+                    series={[
+                      { nombre: 'Pagado', valores: ingresos.grafica.pagado, color: SUCCESS },
+                      { nombre: 'Pendiente', valores: ingresos.grafica.pendiente, color: ORANGE },
+                    ]}
+                    ejeX={ingresos.grafica.unidad} ejeY="Pesos ($)"
+                    dark={dark}
+                  />
+                )}
+            </GraficaCard>
+            <DetalleIngresos {...tema} datos={ingresos} />
+          </div>
+          </>)}
         </section>
 
         {/* FILA 3: PRODUCCIÓN */}
-        <section>
-          <TituloFila titulo="Producción" descripcion={descPeriodo(produccion?.periodo)} textColor={textColor} textSecColor={textSecColor}>
+        <section style={estiloSeccion('produccion', dark)}>
+          <TituloFila seccion="produccion" titulo="Producción" descripcion={descPeriodo(produccion?.periodo)} textColor={textColor} textSecColor={textSecColor}>
             <SelectorPeriodo valor={pProduccion} onChange={setPeriodoProduccion} anios={anios} bloqueado={usarGeneral} {...tema} />
           </TituloFila>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px', marginBottom: '20px' }}>
@@ -431,8 +499,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({ dark = false, onNavega
         </section>
 
         {/* FILA: EMPLEADOS (asistencia y desempeño según la producción) */}
-        <section>
-          <TituloFila titulo="Empleados" descripcion={empleados ? `${descPeriodo(empleados.periodo)} · asistencia y desempeño` : undefined} textColor={textColor} textSecColor={textSecColor}>
+        <section style={estiloSeccion('empleados', dark)}>
+          <TituloFila seccion="empleados" titulo="Empleados" descripcion={empleados ? `${descPeriodo(empleados.periodo)} · asistencia y desempeño` : undefined} textColor={textColor} textSecColor={textSecColor}>
             <SelectorPeriodo valor={pEmpleados} onChange={setPeriodoEmpleados} anios={anios} bloqueado={usarGeneral} {...tema} />
           </TituloFila>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px', marginBottom: '20px' }}>
@@ -474,13 +542,13 @@ export const DashboardPage: React.FC<DashboardProps> = ({ dark = false, onNavega
         </section>
 
         {/* FILA 4: CLIENTES */}
-        <section>
-          <TituloFila titulo="Clientes" descripcion={descPeriodo(clientes?.periodo)} textColor={textColor} textSecColor={textSecColor}>
+        <section style={estiloSeccion('clientes', dark)}>
+          <TituloFila seccion="clientes" titulo="Clientes" descripcion={descPeriodo(clientes?.periodo)} textColor={textColor} textSecColor={textSecColor}>
             <SelectorPeriodo valor={pClientes} onChange={setPeriodoClientes} anios={anios} bloqueado={usarGeneral} {...tema} />
           </TituloFila>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: '20px' }}>
             <div style={{ background: cardBg, border: `1px solid ${borderColor}`, padding: '20px', borderRadius: '16px', boxSizing: 'border-box' }}>
-              <CabeceraCard titulo="Clientes que más facturan" icono={<Users style={{ width: '18px', height: '18px', color: GOLD }} />} colorFondo={`${GOLD}20`} textColor={textColor} />
+              <CabeceraCard titulo="Clientes con más ingresos" icono={<Users style={{ width: '18px', height: '18px', color: GOLD }} />} colorFondo={`${GOLD}20`} textColor={textColor} />
               {!clientes ? <SinDatos texto="Cargando..." dark={dark} />
                 : clientes.top_clientes.length === 0 ? <SinDatos texto="No hubo entregas en este periodo" dark={dark} />
                 : (
@@ -494,7 +562,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({ dark = false, onNavega
                           <span style={{ fontSize: '12px', fontWeight: 800, color: textColor, flexShrink: 0 }}>{pesos(c.facturado)}</span>
                         </div>
                         <div style={{ height: '6px', borderRadius: '6px', background: dark ? '#2A2A2A' : '#F3F3F5', overflow: 'hidden' }}>
-                          <div style={{ width: `${Math.max(c.participacion, 3)}%`, height: '100%', background: GOLD, borderRadius: '6px' }} />
+                          <div style={{ width: `${c.participacion > 0 ? Math.max(c.participacion, 3) : 0}%`, height: '100%', background: GOLD, borderRadius: '6px' }} />
                         </div>
                         <span style={{ fontSize: '10px', color: textSecColor }}>
                           {numero(c.prendas)} prendas · {c.entregas} entrega{c.entregas === 1 ? '' : 's'} · {c.participacion.toLocaleString('es-CO')} %
@@ -549,15 +617,44 @@ interface Tema {
   dark: boolean;
 }
 
-const TituloFila: React.FC<{ titulo: string; descripcion?: string; textColor: string; textSecColor: string; children?: React.ReactNode }> = ({ titulo, descripcion, textColor, textSecColor, children }) => (
-  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', gap: '12px', flexWrap: 'wrap' }}>
-    <div style={{ display: 'flex', alignItems: 'baseline', gap: '10px', flexWrap: 'wrap' }}>
-      <h2 style={{ fontSize: '18px', fontWeight: 700, margin: 0, color: textColor }}>{titulo}</h2>
-      {descripcion && <span style={{ fontSize: '12px', color: textSecColor }}>{descripcion}</span>}
+/** Ícono de cada sección. Todas usan el mismo dorado de la paleta: el marco solo separa, no colorea. */
+const SECCIONES = {
+  atencion:   { color: GOLD, Icono: AlertTriangle },
+  ingresos:   { color: GOLD, Icono: Wallet },
+  produccion: { color: GOLD, Icono: Factory },
+  empleados:  { color: GOLD, Icono: UserCheck },
+  clientes:   { color: GOLD, Icono: Users },
+  remisiones: { color: GOLD, Icono: FileText },
+} as const;
+type ClaveSeccion = keyof typeof SECCIONES;
+
+/** Marco sutil de cada sección: línea de color arriba, borde y un tinte muy suave que se desvanece. */
+const estiloSeccion = (clave: ClaveSeccion, dark: boolean): React.CSSProperties => {
+  const { color } = SECCIONES[clave];
+  return {
+    padding: '18px 20px 22px', borderRadius: '20px', boxSizing: 'border-box',
+    border: `1px solid ${color}${dark ? '30' : '24'}`, borderTop: `3px solid ${color}`,
+    background: `linear-gradient(180deg, ${color}${dark ? '14' : '0E'} 0%, transparent 170px)`,
+  };
+};
+
+const TituloFila: React.FC<{ titulo: string; descripcion?: string; textColor: string; textSecColor: string; seccion?: ClaveSeccion; children?: React.ReactNode }> = ({ titulo, descripcion, textColor, textSecColor, seccion, children }) => {
+  const s = seccion ? SECCIONES[seccion] : null;
+  return (
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', gap: '12px', flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+        {s && (
+          <span style={{ width: '32px', height: '32px', borderRadius: '10px', background: `${s.color}22`, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <s.Icono style={{ width: '17px', height: '17px', color: s.color }} />
+          </span>
+        )}
+        <h2 style={{ fontSize: '18px', fontWeight: 700, margin: 0, color: textColor }}>{titulo}</h2>
+        {descripcion && <span style={{ fontSize: '12px', color: textSecColor }}>{descripcion}</span>}
+      </div>
+      {children}
     </div>
-    {children}
-  </div>
-);
+  );
+};
 
 /**
  * Filtro de tiempo: tipo (mes / trimestre / semestre / año) + cuál + año.
@@ -811,7 +908,8 @@ const EjesGrafica: React.FC<{
   );
 };
 
-const altoBarra = (val: number, tope: number) => (val > 0 ? Math.max((val / tope) * 100, 3) : 1.5);
+// Un valor en 0 no dibuja nada (ni una rayita): solo queda el espacio vacío.
+const altoBarra = (val: number, tope: number) => Math.max((val / tope) * 100, 3);
 
 // Gráfica de barras con tooltip y ejes X / Y
 const BarChartCoherent = ({ dataObj, color, dark, tipoUnidad, ejeX, ejeY }: {
@@ -838,7 +936,7 @@ const BarChartCoherent = ({ dataObj, color, dark, tipoUnidad, ejeX, ejeY }: {
         return (
           <div key={idx} onMouseEnter={() => setHoverIndex(idx)} onMouseLeave={() => setHoverIndex(null)}
             style={{ flex: 1, display: 'flex', alignItems: 'flex-end', justifyContent: 'center', height: '100%', cursor: 'pointer' }}>
-            <div style={{ height: `${altoBarra(val, tope)}%`, width: '100%', maxWidth: '24px', background: color, opacity: val > 0 ? (isHovered ? 1 : 0.8) : 0.3, borderRadius: '4px 4px 0 0', transition: 'all 0.2s ease' }} />
+            {val > 0 && <div style={{ height: `${altoBarra(val, tope)}%`, width: '100%', maxWidth: '24px', background: color, opacity: isHovered ? 1 : 0.8, borderRadius: '4px 4px 0 0', transition: 'all 0.2s ease' }} />}
           </div>
         );
       })}
@@ -846,7 +944,7 @@ const BarChartCoherent = ({ dataObj, color, dark, tipoUnidad, ejeX, ejeY }: {
   );
 };
 
-// Igual que la anterior, pero con dos barras por periodo (ventas vs. gastos)
+// Igual que la anterior, pero con dos barras por periodo (ej. pagado y pendiente)
 const BarChartDoble = ({ etiquetas, series, dark, ejeX, ejeY }: {
   etiquetas: string[]; series: Array<{ nombre: string; valores: number[]; color: string }>; dark: boolean; ejeX: string; ejeY: string;
 }) => {
@@ -878,13 +976,143 @@ const BarChartDoble = ({ etiquetas, series, dark, ejeX, ejeY }: {
             {series.map(s => {
               const val = s.valores[idx] ?? 0;
               return (
-                <div key={s.nombre} style={{ height: `${altoBarra(val, tope)}%`, width: '100%', maxWidth: '18px', background: s.color, opacity: val > 0 ? (isHovered ? 1 : 0.8) : 0.3, borderRadius: '4px 4px 0 0', transition: 'all 0.2s ease' }} />
+                <div key={s.nombre} style={{ height: val > 0 ? `${altoBarra(val, tope)}%` : 0, width: '100%', maxWidth: '18px', background: s.color, opacity: isHovered ? 1 : 0.8, borderRadius: '4px 4px 0 0', transition: 'all 0.2s ease' }} />
               );
             })}
           </div>
         );
       })}
     />
+  );
+};
+
+// ==========================================
+// INGRESOS POR REMISIONES: controles y detalle
+// ==========================================
+const porcentaje = (parte: number, total: number) =>
+  `${total > 0 ? Math.round((parte / total) * 100) : 0} %`;
+
+const estiloSelect = ({ borderColor, dark, textColor }: Tema): React.CSSProperties => ({
+  fontSize: '12px', padding: '6px 10px', borderRadius: '8px', border: `1px solid ${borderColor}`,
+  background: dark ? '#2A2A2A' : '#F3F3F5', color: textColor, cursor: 'pointer', outline: 'none',
+  fontFamily: 'Montserrat, sans-serif', fontWeight: 600,
+});
+
+/** Dos o más botones pegados, como un interruptor (Por periodo | Por remisiones). */
+function Segmentado<T extends string>({ valor, onChange, opciones, borderColor, dark, textSecColor }: Tema & {
+  valor: T; onChange: (v: T) => void; opciones: Array<{ value: T; label: string }>;
+}) {
+  return (
+    <div style={{ display: 'inline-flex', padding: '3px', borderRadius: '10px', border: `1px solid ${borderColor}`, background: dark ? '#2A2A2A' : '#F3F3F5' }}>
+      {opciones.map(o => {
+        const activo = o.value === valor;
+        return (
+          <button key={o.value} onClick={() => onChange(o.value)} style={{
+            border: 'none', cursor: 'pointer', padding: '5px 12px', borderRadius: '8px', fontSize: '12px', fontWeight: 700,
+            fontFamily: 'Montserrat, sans-serif', background: activo ? GOLD : 'transparent', color: activo ? '#121212' : textSecColor,
+            transition: 'background 0.2s ease',
+          }}>{o.label}</button>
+        );
+      })}
+    </div>
+  );
+}
+
+const MAX_ELEGIDAS = 20;
+
+/** Lista para elegir remisiones entregadas (máximo 20), con buscador. */
+const SelectorRemisiones: React.FC<Tema & {
+  lista: RemisionEntregada[] | null;
+  elegidas: string[];
+  onChange: (ids: string[]) => void;
+  onCerrar: () => void;
+}> = ({ lista, elegidas, onChange, onCerrar, cardBg, textColor, textSecColor, borderColor, dark }) => {
+  const [buscar, setBuscar] = useState('');
+  const q = buscar.trim().toLowerCase();
+  const visibles = (lista ?? []).filter(r => !q || r.id_remision.toLowerCase().includes(q) || r.cliente.toLowerCase().includes(q));
+  const alternar = (id: string) => {
+    if (elegidas.includes(id)) onChange(elegidas.filter(x => x !== id));
+    else if (elegidas.length < MAX_ELEGIDAS) onChange([...elegidas, id]);
+    else toast.info(`Puedes elegir hasta ${MAX_ELEGIDAS} remisiones.`);
+  };
+  return (
+    <div style={{ background: cardBg, border: `1px solid ${GOLD}60`, borderRadius: '16px', padding: '16px', marginBottom: '20px', boxShadow: dark ? '0 12px 30px rgba(0,0,0,0.4)' : '0 12px 30px rgba(0,0,0,0.08)' }}>
+      <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap' }}>
+        <div style={{ position: 'relative', flex: 1, minWidth: '200px' }}>
+          <Search size={14} color={textSecColor} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)' }} />
+          <input value={buscar} onChange={(e) => setBuscar(e.target.value)} placeholder="Buscar por remisión o cliente" autoFocus
+            style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px 8px 30px', borderRadius: '8px', border: `1px solid ${borderColor}`, background: dark ? '#2A2A2A' : '#F3F3F5', color: textColor, fontSize: '12px', outline: 'none', fontFamily: 'Montserrat, sans-serif' }} />
+        </div>
+        <span style={{ fontSize: '11px', color: textSecColor }}>{elegidas.length} de {MAX_ELEGIDAS} máx.</span>
+        {elegidas.length > 0 && (
+          <button onClick={() => onChange([])} style={{ background: 'none', border: 'none', color: DANGER, fontSize: '12px', fontWeight: 700, cursor: 'pointer', fontFamily: 'Montserrat, sans-serif' }}>Quitar todas</button>
+        )}
+        <button onClick={onCerrar} style={{ background: GOLD, border: 'none', color: '#121212', fontSize: '12px', fontWeight: 800, cursor: 'pointer', padding: '7px 14px', borderRadius: '8px', fontFamily: 'Montserrat, sans-serif', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+          <X size={13} /> Listo
+        </button>
+      </div>
+      {lista === null ? <SinDatos texto="Cargando remisiones..." dark={dark} />
+        : visibles.length === 0 ? <SinDatos texto={lista.length === 0 ? 'Todavía no hay remisiones entregadas' : 'Ninguna coincide con la búsqueda'} dark={dark} />
+        : (
+          <div style={{ maxHeight: '240px', overflowY: 'auto', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: '8px' }}>
+            {visibles.map(r => {
+              const activa = elegidas.includes(r.id_remision);
+              return (
+                <label key={r.id_remision} style={{ display: 'flex', gap: '10px', alignItems: 'center', padding: '8px 10px', borderRadius: '10px', cursor: 'pointer',
+                  border: `1px solid ${activa ? GOLD : borderColor}`, background: activa ? `${GOLD}14` : 'transparent' }}>
+                  <input type="checkbox" checked={activa} onChange={() => alternar(r.id_remision)} style={{ accentColor: GOLD }} />
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontSize: '12px', fontWeight: 700, color: textColor }}>{r.id_remision} <span style={{ fontWeight: 500, color: textSecColor }}>· {fechaCorta(r.fecha)}</span></div>
+                    <div style={{ fontSize: '11px', color: textSecColor, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.cliente} · {pesos(r.valor)}</div>
+                  </div>
+                </label>
+              );
+            })}
+          </div>
+        )}
+    </div>
+  );
+};
+
+const COLOR_PAGO: Record<string, string> = { 'Pagada': SUCCESS, 'Pendiente': ORANGE, 'Pago parcial': BLUE };
+
+/** Tabla con cada remisión que suma en los ingresos. */
+const DetalleIngresos: React.FC<Tema & { datos: Ingresos | null }> = ({ datos, cardBg, textColor, textSecColor, borderColor, dark }) => {
+  const th: React.CSSProperties = { fontSize: '10px', fontWeight: 700, color: GOLD, textTransform: 'uppercase', letterSpacing: '0.04em', padding: '8px 6px', textAlign: 'left', position: 'sticky', top: 0, background: cardBg };
+  const td: React.CSSProperties = { fontSize: '12px', padding: '8px 6px', color: textColor, borderTop: `1px solid ${borderColor}`, whiteSpace: 'nowrap' };
+  return (
+    <div style={{ background: cardBg, border: `1px solid ${borderColor}`, padding: '20px', borderRadius: '16px', boxSizing: 'border-box', minWidth: 0 }}>
+      <CabeceraCard titulo="Remisiones incluidas" icono={<FileText style={{ width: '18px', height: '18px', color: GOLD }} />} colorFondo={`${GOLD}20`} textColor={textColor}
+        extra={datos ? <span style={{ fontSize: '11px', color: textSecColor }}>{datos.remisiones} en total</span> : undefined} />
+      {!datos ? <SinDatos texto="Cargando..." dark={dark} />
+        : datos.detalle.length === 0 ? <SinDatos texto="No hay remisiones entregadas para mostrar" dark={dark} />
+        : (
+          <div style={{ maxHeight: '215px', overflow: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontFamily: 'Montserrat, sans-serif' }}>
+              <thead>
+                <tr>
+                  <th style={th}>Remisión</th><th style={th}>Cliente</th><th style={th}>Entregada</th>
+                  <th style={{ ...th, textAlign: 'right' }}>Valor</th><th style={{ ...th, textAlign: 'right' }}>Pendiente</th><th style={th}>Pago</th>
+                </tr>
+              </thead>
+              <tbody>
+                {datos.detalle.map(d => (
+                  <tr key={d.id_remision}>
+                    <td style={{ ...td, fontFamily: 'monospace', fontWeight: 700, color: GOLD }}>{d.id_remision}</td>
+                    <td style={{ ...td, maxWidth: '140px', overflow: 'hidden', textOverflow: 'ellipsis' }} title={d.cliente}>{d.cliente}</td>
+                    <td style={{ ...td, color: textSecColor }}>{fechaCorta(d.fecha)}</td>
+                    <td style={{ ...td, textAlign: 'right', fontWeight: 700 }}>{pesos(d.valor)}</td>
+                    <td style={{ ...td, textAlign: 'right', color: d.pendiente > 0 ? ORANGE : textSecColor }}>{d.pendiente > 0 ? pesos(d.pendiente) : '—'}</td>
+                    <td style={td}>
+                      <span style={{ fontSize: '10px', fontWeight: 700, padding: '3px 8px', borderRadius: '999px', background: `${COLOR_PAGO[d.estado_pago]}1F`, color: COLOR_PAGO[d.estado_pago] }}>{d.estado_pago}</span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+    </div>
   );
 };
 
@@ -926,12 +1154,10 @@ const RemisionesEnProceso: React.FC<Tema & {
   ];
 
   return (
-    <div style={{ background: cardBg, border: `1px solid ${borderColor}`, padding: '24px', borderRadius: '16px', boxSizing: 'border-box' }}>
+    <section style={estiloSeccion('remisiones', dark)}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginBottom: '16px' }}>
-        <div>
-          <h3 style={{ fontSize: '16px', fontWeight: 800, margin: 0, color: textColor }}>Remisiones</h3>
-          <span style={{ fontSize: '12px', color: textSecColor }}>Remisiones por aprobar y las que están en proceso (aprobadas, en producción o listas para entregar).</span>
-        </div>
+        <TituloFila seccion="remisiones" titulo="Remisiones en proceso" textColor={textColor} textSecColor={textSecColor}
+          descripcion="Por aprobar, aprobadas, en producción o listas para entregar." />
         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
           {chips.map(c => {
             const activo = filtro === c.valor;
@@ -958,7 +1184,7 @@ const RemisionesEnProceso: React.FC<Tema & {
                 : r.estado === 'En producción' ? <Scissors style={{ width: '18px', height: '18px', color }} />
                 : <Factory style={{ width: '18px', height: '18px', color }} />;
               return (
-                <div key={r.id_remision} style={{ padding: '14px', borderRadius: '12px', border: `1px solid ${borderColor}`, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '10px', boxSizing: 'border-box' }}>
+                <div key={r.id_remision} style={{ padding: '14px', borderRadius: '12px', border: `1px solid ${borderColor}`, background: cardBg, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '10px', boxSizing: 'border-box' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
                     <div style={{ width: '36px', height: '36px', borderRadius: '10px', background: `${color}20`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                       {icono}
@@ -1005,7 +1231,7 @@ const RemisionesEnProceso: React.FC<Tema & {
           </button>
         </div>
       )}
-    </div>
+    </section>
   );
 };
 

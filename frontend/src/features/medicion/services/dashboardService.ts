@@ -75,6 +75,45 @@ export interface Dinero {
   grafica: { etiquetas: string[]; facturado: number[]; compras: number[] };
 }
 
+// ---------- Fila 2 (nueva): ingresos por remisiones ----------
+/** Qué remisiones se suman: por periodo, las últimas N entregadas o unas elegidas. */
+export type FiltroIngresos =
+  | { modo: "periodo"; periodo: FiltroPeriodo }
+  | { modo: "ultimas"; cantidad: number }
+  | { modo: "elegidas"; ids: string[] };
+
+export interface IngresoRemision {
+  id_remision: string;
+  cliente: string;
+  fecha: string;          // fecha de entrega
+  prendas: number;
+  valor: number;          // precio total de la remisión de entrega
+  pagado: number;
+  pendiente: number;
+  estado_pago: "Pagada" | "Pendiente" | "Pago parcial";
+}
+
+export interface Ingresos {
+  modo: "periodo" | "remisiones";
+  etiqueta: string;       // "Trimestre 4 de 2026", "Últimas 10 remisiones entregadas", "3 remisiones elegidas"
+  periodo: Periodo | null;
+  ingresos: Indicador;    // suma del valor de las remisiones entregadas
+  pagado: Indicador;
+  pendiente: { valor: number; remisiones: number };
+  remisiones: number;
+  prendas: number;
+  promedio_por_remision: number | null;
+  grafica: { etiquetas: string[]; unidad: string; pagado: number[]; pendiente: number[] };
+  detalle: IngresoRemision[];
+}
+
+export interface RemisionEntregada {
+  id_remision: string;
+  cliente: string;
+  fecha: string;
+  valor: number;
+}
+
 // ---------- Fila 3 ----------
 export interface Produccion {
   periodo: Periodo;
@@ -145,6 +184,16 @@ const parametros = (f: FiltroPeriodo) => ({ periodo: f.tipo, anio: f.anio, numer
 export const dashboardService = {
   atencion: () => api.get<Atencion>("/dashboard/atencion").then((r) => r.data),
   dinero: (f: FiltroPeriodo) => api.get<Dinero>("/dashboard/dinero", { params: parametros(f) }).then((r) => r.data),
+  ingresos: (f: FiltroIngresos) =>
+    api.get<Ingresos>("/dashboard/ingresos", {
+      params: f.modo === "periodo" ? parametros(f.periodo)
+        : f.modo === "ultimas" ? { ultimas: f.cantidad }
+        : { remisiones: f.ids },
+      paramsSerializer: { indexes: null }, // remisiones=REM1&remisiones=REM2 (como lo lee FastAPI)
+    }).then((r) => r.data),
+  /** Remisiones ya entregadas, para el selector "Elegir remisiones". */
+  remisionesEntregadas: () =>
+    api.get<RemisionEntregada[]>("/dashboard/remisiones-entregadas").then((r) => r.data),
   produccion: (f: FiltroPeriodo) =>
     api.get<Produccion>("/dashboard/produccion", { params: parametros(f) }).then((r) => r.data),
   empleados: (f: FiltroPeriodo) =>

@@ -48,7 +48,19 @@ export default function App() {
     const u = obtenerUsuario();
     return u ? vistaInicial(u) : 'landing';
   });
-  const [dark, setDark] = useState<boolean>(false);
+  // Al entrar al aplicativo se arranca con el mismo modo (claro/oscuro) que traía la landing y el inicio de sesión
+  const [dark, setDark] = useState<boolean>(() => {
+    try { return localStorage.getItem('landing-oscuro') === '1'; } catch { return false; }
+  });
+  // Un solo modo claro/oscuro para todo: landing, inicio de sesión y aplicativo.
+  // Se guarda al cambiarlo dentro del aplicativo...
+  useEffect(() => {
+    try { localStorage.setItem('landing-oscuro', dark ? '1' : '0'); } catch { /* sin almacenamiento */ }
+  }, [dark]);
+  // ...y se vuelve a leer al cambiar de pantalla, por si se cambió en la landing o en el inicio de sesión.
+  useEffect(() => {
+    try { setDark(localStorage.getItem('landing-oscuro') === '1'); } catch { /* sin almacenamiento */ }
+  }, [currentView, isAuthenticated]);
   const [mensajeLogin, setMensajeLogin] = useState<string>('');
   // Enlace del correo de invitación: http://.../?activar=<token> (cliente registrado por el taller)
   const [tokenActivacion, setTokenActivacion] = useState<string | null>(

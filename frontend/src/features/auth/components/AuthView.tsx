@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Mail, Lock, User, Hash, MapPin, Phone,
   UserPlus, KeyRound, ArrowLeft, CheckCircle,
@@ -20,6 +20,8 @@ import {
 } from '../utils/validaciones';
 import { mensajeError } from '../../../shared/utils/api';
 import { DocumentoLegalModal } from './DocumentoLegalModal';
+import { HiloFondo } from '../../../shared/components/HiloFondo';
+import { LOGO_TRAZOS, LOGO_VIEWBOX } from '../../../shared/data/logoTrazos';
 import { POLITICA_DATOS, TERMINOS_Y_CONDICIONES, VERSION_DOCUMENTOS, type DocumentoLegal } from '../utils/documentosLegales';
 
 const GOLD = "#C9A227";
@@ -41,19 +43,46 @@ type Vista = 'login' | 'register' | 'recover' | 'primer';
 type PasoRecuperar = 'correo' | 'codigo' | 'nueva';
 type CampoRegistro = 'documento' | 'nombre' | 'contacto' | 'correo' | 'telefono' | 'direccion' | 'contrasena' | 'confirmar';
 
-// Imagen y detalles del panel izquierdo
-const FOTO_PANEL = 'https://images.unsplash.com/photo-1673201229733-69d19c5c4a87?auto=format&fit=crop&w=1400&q=80';
+// Detalles de la presentación (columna izquierda)
 const DETALLES_PANEL = [
   { Icono: FileText, titulo: 'Envía tus remisiones en línea', texto: 'Prendas, tallas, ficha técnica e insumos en un solo lugar.' },
-  { Icono: Factory, titulo: 'Revisa el avance de tu pedido', texto: 'Desde la aprobación hasta la confección de cada pieza.' },
+  { Icono: Factory, titulo: 'Confeccionamos cada pieza', texto: 'Separamos tus piezas por talla y las cosemos con calidad.' },
   { Icono: Truck, titulo: 'Recibe tus prendas a tiempo', texto: 'Con la remisión de entrega firmada por ambas partes.' },
 ];
+
+/** El logo se "cose" solo la primera vez de cada visita al inicio de sesión. */
+const CLAVE_LOGIN_VISTA = 'eslabon-login-vista';
+/** El logo del inicio de sesión se dibuja más rápido que el de la landing. */
+const VELOCIDAD_LOGO = 0.55;
+const FIN_LOGO = Math.max(...LOGO_TRAZOS.map((t) => t.retraso + t.duracion)) * VELOCIDAD_LOGO;
 
 const mmss = (seg: number) => `${String(Math.floor(seg / 60)).padStart(2, '0')}:${String(seg % 60).padStart(2, '0')}`;
 
 export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess, mensajeInicial, onVolver }) => {
   const [view, setView] = useState<Vista>('login');
-  const [isDark, setIsDark] = useState(false);
+  const [yaVista] = useState<boolean>(() => {
+    try { return sessionStorage.getItem(CLAVE_LOGIN_VISTA) === '1'; } catch { return false; }
+  });
+  const hiloRef = useRef<SVGSVGElement>(null);
+  useEffect(() => {
+    if (yaVista) return;
+    const t = window.setTimeout(() => { try { sessionStorage.setItem(CLAVE_LOGIN_VISTA, '1'); } catch { /* sin almacenamiento */ } }, FIN_LOGO * 1000);
+    return () => window.clearTimeout(t);
+  }, [yaVista]);
+  // El hilo de fondo se mueve levemente al revés del cursor (sensación de profundidad)
+  const moverHilo = (e: React.MouseEvent) => {
+    if (!hiloRef.current) return;
+    const x = e.clientX / window.innerWidth - 0.5;
+    const y = e.clientY / window.innerHeight - 0.5;
+    hiloRef.current.style.transform = `translate(${(-x * 22).toFixed(1)}px, ${(-y * 14).toFixed(1)}px)`;
+  };
+  // Mismo modo claro/oscuro que la landing: si vienes de la landing en oscuro, el inicio de sesión también
+  const [isDark, setIsDark] = useState<boolean>(() => {
+    try { return localStorage.getItem('landing-oscuro') === '1'; } catch { return false; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('landing-oscuro', isDark ? '1' : '0'); } catch { /* sin almacenamiento */ }
+  }, [isDark]);
   const [cargando, setCargando] = useState(false);
   const [aviso, setAviso] = useState(mensajeInicial ?? '');
 
@@ -117,7 +146,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess, mensajeInici
   }, [view, paso]);
 
   // ---------- Colores ----------
-  const bg = isDark ? "#121212" : "#F8F9FA";
+  const bg = isDark ? "#0E0E0C" : "#FAF6EC";
   const cardBg = isDark ? "#1E1E1E" : "#FFFFFF";
   const inputBg = isDark ? "#242424" : "#FFFFFF";
   const fg = isDark ? "#F8F9FA" : "#121212";
@@ -393,63 +422,104 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess, mensajeInici
   // ==========================================
   // RENDER
   // ==========================================
+  const suaveTxt = isDark ? 'rgba(248,249,250,0.72)' : '#3A362D';
+  const retrasoTexto = yaVista ? 0 : FIN_LOGO;
+
   return (
-    <div style={{
+    <div onMouseMove={moverHilo} className={yaVista ? 'au-vista' : 'au-animar'} style={{
       height: '100vh', overflow: 'hidden', backgroundColor: bg, display: 'flex', position: 'relative', fontFamily: FONT, transition: 'background-color 0.3s ease',
     }}>
       <style>{`
         @media (max-width: 960px) { .auth-panel { display: none !important; } }
+        @media (min-width: 961px) { .auth-logo-form > button { display: none !important; } }
         .auth-form-scroll { scrollbar-width: thin; scrollbar-color: ${GOLD}55 transparent; }
+        .auth-panel { scrollbar-width: none; }
+        .auth-panel::-webkit-scrollbar { display: none; }
+        .au-trazo { fill: ${GOLD}; stroke: ${GOLD_LIGHT}; stroke-width: 3; stroke-linejoin: round; }
+        .au-animar .au-trazo { fill-opacity: 0; stroke-dasharray: 1; stroke-dashoffset: 1;
+          animation: au-dibujar var(--u) cubic-bezier(.6,0,.3,1) var(--d) forwards,
+                     au-rellenar .4s ease calc(var(--d) + var(--u) - .05s) forwards; }
+        .au-vista .au-trazo { stroke-opacity: 0; }
+        .au-aparecer { opacity: 0; transform: translateY(10px); animation: au-subir .7s ease var(--d) forwards; }
+        .au-vista .au-aparecer { opacity: 1; transform: none; animation: none; }
+        .au-logo-btn { transition: transform .25s ease; }
+        .au-logo-btn:hover { transform: scale(1.02); }
+        .au-detalle { transition: border-color .2s ease, transform .2s ease; }
+        .au-detalle:hover { border-color: ${GOLD}88 !important; transform: translateX(4px); }
+        @keyframes au-dibujar { to { stroke-dashoffset: 0; } }
+        @keyframes au-rellenar { to { fill-opacity: 1; stroke-opacity: 0; } }
+        @keyframes au-subir { to { opacity: 1; transform: none; } }
+        @media (prefers-reduced-motion: reduce) {
+          .au-animar .au-trazo { animation: none; fill-opacity: 1; stroke-opacity: 0; stroke-dashoffset: 0; }
+          .au-aparecer { animation: none; opacity: 1; transform: none; }
+        }
       `}</style>
       <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 4, background: `linear-gradient(to right, ${GOLD}, ${GOLD_LIGHT})`, zIndex: 11 }} />
 
-      {/* ================= PANEL IZQUIERDO: IMAGEN Y DETALLES ================= */}
-      <aside className="auth-panel" style={{
-        flex: '1.1 1 0', height: '100%', position: 'relative',
-        overflow: 'hidden', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', background: '#121212',
-      }}>
-        <img src={FOTO_PANEL} alt="Confección en máquina industrial" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
-        <div aria-hidden style={{ position: 'absolute', inset: 0,
-          background: 'linear-gradient(to top, rgba(10,10,10,0.92) 0%, rgba(10,10,10,0.7) 45%, rgba(10,10,10,0.25) 100%)' }} />
-        <div aria-hidden style={{ position: 'absolute', inset: 0, background: `radial-gradient(520px 320px at 0% 100%, ${GOLD}33, transparent 70%)` }} />
-        {/* El borde derecho de la foto se oscurece para continuar en el degradado del formulario */}
-        <div aria-hidden style={{ position: 'absolute', inset: 0,
-          background: 'linear-gradient(to right, transparent 0%, transparent 60%, rgba(10,10,10,0.6) 86%, rgba(10,10,10,0.94) 100%)' }} />
+      {/* ================= FONDO: HALO Y HILO DORADO (como la portada de la landing) ================= */}
+      <div aria-hidden style={{ position: 'absolute', inset: 0, pointerEvents: 'none',
+        background: `radial-gradient(640px 420px at 28% 45%, ${GOLD}${isDark ? '1F' : '17'}, transparent 70%), radial-gradient(520px 380px at 80% 50%, ${GOLD}${isDark ? '14' : '10'}, transparent 70%)` }} />
+      <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none' }}>
+        <HiloFondo ref={hiloRef} dark={isDark} animar={!yaVista} />
+      </div>
 
-        <div style={{ position: 'relative', padding: '84px 56px clamp(24px, 5vh, 48px)', color: '#FFFFFF', maxWidth: 600, width: '70%', minWidth: 460, boxSizing: 'border-box' }}>
-          <img src={logo_negro} alt="Eslabón" style={{ height: 'clamp(80px, 21vh, 220px)', width: 'auto', maxWidth: '100%', objectFit: 'contain', marginBottom: 'clamp(10px, 2.5vh, 24px)', display: 'block' }} />
-          <div>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, background: 'rgba(201,162,39,0.22)', color: GOLD_LIGHT,
-              border: `1px solid ${GOLD}88`, fontWeight: 800, fontSize: 11, padding: '6px 12px', borderRadius: 999, textTransform: 'uppercase', letterSpacing: '0.1em' }}>
+      {/* ================= COLUMNA IZQUIERDA: PRESENTACIÓN ================= */}
+      <aside className="auth-panel" style={{
+        flex: '1.1 1 0', height: '100%', position: 'relative', zIndex: 2, overflowY: 'auto',
+        display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '48px 40px 32px 56px', boxSizing: 'border-box',
+      }}>
+        <div style={{ width: '100%', maxWidth: 520, margin: 'auto 0' }}>
+          {/* Logo que se cose; clic: vuelve a la página de inicio */}
+          <button type="button" className="au-logo-btn" onClick={onVolver} disabled={!onVolver} title={onVolver ? 'Ir a la página de inicio' : undefined}
+            style={{ background: 'none', border: 'none', padding: 0, cursor: onVolver ? 'pointer' : 'default', display: 'block', width: 'min(360px, 100%)', marginBottom: 'clamp(14px, 3vh, 28px)' }}>
+            <svg viewBox={LOGO_VIEWBOX} width="100%" role="img" aria-label="Eslabón" style={{ display: 'block' }}>
+              {LOGO_TRAZOS.map((t, i) => (
+                <path key={i} className="au-trazo" pathLength={1} d={t.d}
+                  style={{ ['--d' as string]: `${t.retraso * VELOCIDAD_LOGO}s`, ['--u' as string]: `${t.duracion * VELOCIDAD_LOGO}s` } as React.CSSProperties} />
+              ))}
+            </svg>
+          </button>
+
+          <div className="au-aparecer" style={{ ['--d' as string]: `${retrasoTexto}s` } as React.CSSProperties}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, background: `${GOLD}1F`, color: isDark ? GOLD_LIGHT : '#8E6A0F',
+              border: `1px solid ${GOLD}77`, fontWeight: 800, fontSize: 11, padding: '6px 12px', borderRadius: 999, textTransform: 'uppercase', letterSpacing: '0.1em' }}>
               <Sparkles size={13} /> Taller de Confección
             </span>
           </div>
-          <h2 style={{ fontSize: 'clamp(24px, 4vh, 34px)', fontWeight: 800, lineHeight: 1.15, letterSpacing: '-0.02em', margin: 'clamp(8px, 1.6vh, 16px) 0 clamp(6px, 1.2vh, 12px)', textShadow: '0 2px 18px rgba(0,0,0,0.35)' }}>
+          <h2 className="au-aparecer" style={{ ['--d' as string]: `${retrasoTexto + 0.15}s`,
+            fontSize: 'clamp(26px, 4.2vh, 38px)', fontWeight: 800, lineHeight: 1.13, letterSpacing: '-0.02em', color: fg,
+            margin: 'clamp(10px, 1.8vh, 16px) 0 clamp(8px, 1.4vh, 12px)' } as React.CSSProperties}>
             Confección de{' '}
             <span style={{ background: `linear-gradient(135deg, ${GOLD}, ${GOLD_LIGHT})`, WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent' }}>
               uniformes, dotaciones y fast fashion
             </span>
           </h2>
-          <p style={{ fontSize: 15, lineHeight: 1.7, color: 'rgba(255,255,255,0.82)', margin: '0 0 clamp(12px, 3vh, 28px)' }}>
+          <p className="au-aparecer" style={{ ['--d' as string]: `${retrasoTexto + 0.3}s`,
+            fontSize: 15, lineHeight: 1.7, color: suaveTxt, margin: '0 0 clamp(14px, 3vh, 26px)', maxWidth: 460 } as React.CSSProperties}>
             Gestiona tus pedidos con Taller y Confecciones CDS desde cualquier lugar.
           </p>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 'clamp(8px, 1.8vh, 16px)' }}>
-            {DETALLES_PANEL.map(({ Icono, titulo, texto }) => (
-              <div key={titulo} style={{ display: 'flex', gap: 14, alignItems: 'flex-start' }}>
-                <div style={{ width: 40, height: 40, flexShrink: 0, borderRadius: 12, background: 'rgba(201,162,39,0.18)', border: `1px solid ${GOLD}55`,
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'clamp(8px, 1.5vh, 12px)' }}>
+            {DETALLES_PANEL.map(({ Icono, titulo, texto }, i) => (
+              <div key={titulo} className="au-aparecer au-detalle" style={{ ['--d' as string]: `${retrasoTexto + 0.45 + i * 0.12}s`,
+                display: 'flex', gap: 14, alignItems: 'center', padding: '12px 14px', borderRadius: 14,
+                background: isDark ? 'rgba(255,255,255,0.03)' : 'rgba(255,255,255,0.6)', border: `1px solid ${isDark ? 'rgba(255,255,255,0.08)' : 'rgba(176,134,26,0.18)'}`,
+                backdropFilter: 'blur(4px)' } as React.CSSProperties}>
+                <div style={{ width: 40, height: 40, flexShrink: 0, borderRadius: 12, background: `${GOLD}24`, border: `1px solid ${GOLD}55`,
                   display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <Icono size={19} color={GOLD_LIGHT} />
+                  <Icono size={19} color={isDark ? GOLD_LIGHT : '#9A7414'} />
                 </div>
                 <div>
-                  <div style={{ fontSize: 14, fontWeight: 700 }}>{titulo}</div>
-                  <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.7)', marginTop: 2 }}>{texto}</div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: fg }}>{titulo}</div>
+                  <div style={{ fontSize: 13, color: suaveTxt, marginTop: 2 }}>{texto}</div>
                 </div>
               </div>
             ))}
           </div>
 
-          <div style={{ marginTop: 'clamp(14px, 3.5vh, 32px)', paddingTop: 'clamp(10px, 2vh, 18px)', borderTop: '1px solid rgba(255,255,255,0.12)', fontSize: 12, color: 'rgba(255,255,255,0.6)' }}>
+          <div className="au-aparecer" style={{ ['--d' as string]: `${retrasoTexto + 0.9}s`,
+            marginTop: 'clamp(14px, 3vh, 28px)', paddingTop: 'clamp(10px, 1.8vh, 16px)', borderTop: `1px solid ${isDark ? 'rgba(255,255,255,0.1)' : 'rgba(176,134,26,0.22)'}`,
+            fontSize: 12, color: subtle } as React.CSSProperties}>
             Taller y Confecciones CDS · Medellín, Antioquia
           </div>
         </div>
@@ -458,9 +528,8 @@ export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess, mensajeInici
       {/* ================= PANEL DERECHO: FORMULARIO ================= */}
       <main className="auth-form-scroll" style={{ flex: '1 1 0', minWidth: 0, height: '100%', overflowY: 'auto', display: 'flex', flexDirection: 'column',
         padding: view === 'register' ? '20px 40px' : '72px 40px 32px', position: 'relative', boxSizing: 'border-box',
-        background: isDark
-          ? `linear-gradient(to right, rgba(10,10,10,0.94) 0%, rgba(10,10,10,0.45) 12%, transparent 30%), radial-gradient(700px 480px at 100% 0%, ${GOLD}1F, transparent 70%), radial-gradient(600px 420px at 100% 100%, ${GOLD}12, transparent 70%)`
-          : `linear-gradient(to right, rgba(10,10,10,0.94) 0%, rgba(10,10,10,0.4) 9%, rgba(10,10,10,0.08) 20%, transparent 30%), radial-gradient(700px 480px at 100% 0%, ${GOLD}26, transparent 70%), radial-gradient(600px 420px at 100% 100%, ${GOLD_LIGHT}1A, transparent 70%)` }}>
+        zIndex: 2,
+      }}>
 
       <button onClick={() => setIsDark(!isDark)} title="Cambiar modo" style={{
         position: 'fixed', top: 20, right: 20, background: cardBg, border: `1px solid ${borderNormal}`, borderRadius: '50%',

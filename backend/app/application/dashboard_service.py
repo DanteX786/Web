@@ -120,6 +120,86 @@ class DashboardService:
             },
         }
 
+    # ------------------------------------------------------------------ fila 2: ingresos
+    def ingresos(self, tipo: TipoPeriodo = "trimestre", hoy: date | None = None,
+                 anio: int | None = None, numero: int | None = None,
+                 remisiones: list[str] | None = None, ultimas: int | None = None) -> dict:
+        """Ingresos por remisiones entregadas.
+
+        Solo cuenta lo que entra por las remisiones de entrega (su precio total). No resta compras
+        ni otros gastos: el taller no registra todos sus costos, así que no se habla de ganancia.
+
+        - Por periodo (mes, trimestre, semestre o año): remisiones entregadas en ese rango,
+          comparadas con el periodo anterior.
+        - Por remisiones: las que se eligen (remisiones=[...]) o las últimas N entregadas (ultimas=N).
+
+        Ingresos = suma del valor de las remisiones entregadas.
+        Pagado = parte de ese valor que ya está marcada como pagada.
+        Pendiente de pago = ingresos - pagado.
+        Promedio por remisión = ingresos / número de remisiones.
+        """
+        por_remisiones = bool(remisiones) or bool(ultimas)
+        if por_remisiones:
+            filas = (self.repo.ingresos_de_remisiones(remisiones) if remisiones
+                     else self.repo.ultimas_remisiones_entregadas(ultimas or 10))
+            info_periodo = None
+            etiqueta = (f"Últimas {len(filas)} remisiones entregadas" if not remisiones
+                        else f"{len(filas)} remisión elegida" if len(filas) == 1
+                        else f"{len(filas)} remisiones elegidas")
+            anteriores = None
+        else:
+            p = Periodo.calcular(tipo, hoy, anio, numero)
+            filas = self.repo.ingresos_por_remision(p.desde, p.hasta)
+            anteriores = self.repo.ingresos_por_remision(p.anterior_desde, p.anterior_hasta)
+            info_periodo = _info_periodo(p)
+            etiqueta = p.etiqueta
+
+        detalle = []
+        for f in filas:
+            valor, pagado = _num(f["valor"]), _num(f["pagado"])
+            pendiente = max(valor - pagado, 0)
+            detalle.append({
+                "id_remision": f["id_remision"], "cliente": f["cliente"], "fecha": f["fecha"],
+                "prendas": int(_num(f["prendas"])), "valor": valor, "pagado": pagado, "pendiente": pendiente,
+                "estado_pago": "Pagada" if pendiente == 0 else "Pendiente" if pagado == 0 else "Pago parcial",
+            })
+
+        total, pagado = sum(d["valor"] for d in detalle), sum(d["pagado"] for d in detalle)
+        cantidad = len(detalle)
+        if anteriores is not None:
+            total_ant, pagado_ant = _suma(anteriores, "valor"), _suma(anteriores, "pagado")
+            var_total, var_pagado = _variacion(total, total_ant), _variacion(pagado, pagado_ant)
+        else:
+            var_total = var_pagado = None
+
+        # Gráfica: por semana / mes en el modo periodo; una barra por remisión en el otro
+        if por_remisiones:
+            orden = sorted(detalle, key=lambda d: (d["fecha"], d["id_remision"]))
+            grafica = {"etiquetas": [d["id_remision"] for d in orden], "unidad": "Remisión",
+                       "pagado": [d["pagado"] for d in orden], "pendiente": [d["pendiente"] for d in orden]}
+        else:
+            grafica = {"etiquetas": [t.etiqueta for t in p.tramos], "unidad": p.unidad_tramo,
+                       "pagado": _por_tramos(p, detalle, "pagado"), "pendiente": _por_tramos(p, detalle, "pendiente")}
+
+        return {
+            "modo": "remisiones" if por_remisiones else "periodo",
+            "etiqueta": etiqueta,
+            "periodo": info_periodo,
+            "ingresos": {"valor": total, "variacion": var_total},
+            "pagado": {"valor": pagado, "variacion": var_pagado},
+            "pendiente": {"valor": total - pagado, "remisiones": sum(1 for d in detalle if d["pendiente"] > 0)},
+            "remisiones": cantidad,
+            "prendas": sum(d["prendas"] for d in detalle),
+            "promedio_por_remision": round(total / cantidad, 2) if cantidad else None,
+            "grafica": grafica,
+            "detalle": detalle,
+        }
+
+    def remisiones_entregadas(self, limite: int = 200) -> list[dict]:
+        """Para el selector "Elegir remisiones" del dashboard."""
+        return [{"id_remision": f["id_remision"], "cliente": f["cliente"], "fecha": f["fecha"], "valor": _num(f["valor"])}
+                for f in self.repo.ultimas_remisiones_entregadas(limite)]
+
     # ------------------------------------------------------------------ fila 3
     def produccion(self, tipo: TipoPeriodo, hoy: date | None = None,
                    anio: int | None = None, numero: int | None = None) -> dict:

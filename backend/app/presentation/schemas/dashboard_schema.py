@@ -99,6 +99,51 @@ class DineroRespuesta(BaseModel):
     grafica: GraficaDinero
 
 
+# ---------- Fila 2 (nueva): ingresos por remisiones ----------
+class IngresoRemision(BaseModel):
+    id_remision: str
+    cliente: str
+    fecha: date               # fecha de entrega
+    prendas: int
+    valor: float
+    pagado: float
+    pendiente: float
+    estado_pago: Literal["Pagada", "Pendiente", "Pago parcial"]
+
+
+class Pendiente(BaseModel):
+    valor: float
+    remisiones: int           # cuántas remisiones tienen saldo pendiente
+
+
+class GraficaIngresos(BaseModel):
+    etiquetas: list[str]
+    unidad: str               # "Semana", "Mes" o "Remisión": qué es cada barra
+    pagado: list[float]
+    pendiente: list[float]
+
+
+class IngresosRespuesta(BaseModel):
+    modo: Literal["periodo", "remisiones"]
+    etiqueta: str
+    periodo: PeriodoRespuesta | None
+    ingresos: Indicador
+    pagado: Indicador
+    pendiente: Pendiente
+    remisiones: int
+    prendas: int
+    promedio_por_remision: float | None
+    grafica: GraficaIngresos
+    detalle: list[IngresoRemision]
+
+
+class RemisionEntregada(BaseModel):
+    id_remision: str
+    cliente: str
+    fecha: date
+    valor: float
+
+
 # ---------- Fila 3: producción ----------
 class PrendasEntregadas(Indicador):
     remisiones: int
