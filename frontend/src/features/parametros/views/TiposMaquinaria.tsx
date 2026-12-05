@@ -10,11 +10,9 @@ const BLUE = "#4A90E2";
 const DANGER = "#DC3545";
 const DANGER_BG = "#FDECEA";
 const DANGER_TXT = "#721c24";
-const SUCCESS_BG = "#DCF7E6";
-const SUCCESS_TXT = "#155724";
 
-const estiloError = { background: DANGER_BG, border: `1px solid ${DANGER}`, color: DANGER_TXT, fontFamily: 'Montserrat, sans-serif' };
-const estiloExito = { background: SUCCESS_BG, border: '1px solid #28A745', color: SUCCESS_TXT, fontFamily: 'Montserrat, sans-serif' };
+const estiloError = { fontFamily: 'Montserrat, sans-serif' }; // colores según el modo claro/oscuro (Toaster)
+const estiloExito = { fontFamily: 'Montserrat, sans-serif' }; // colores según el modo claro/oscuro (Toaster)
 
 interface Props {
   dark?: boolean;

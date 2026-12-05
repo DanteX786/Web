@@ -20,8 +20,8 @@ const SUCCESS_BG = "#DCF7E6";
 const SUCCESS_TXT = "#155724";
 const FONT = 'Montserrat, sans-serif';
 
-const ESTILO_OK = { background: SUCCESS_BG, border: `1px solid ${SUCCESS}`, color: SUCCESS_TXT, fontFamily: FONT };
-const ESTILO_ERROR = { background: DANGER_BG, border: `1px solid ${DANGER}`, color: DANGER_TXT, fontFamily: FONT };
+const ESTILO_OK = { fontFamily: 'Montserrat, sans-serif' }; // colores según el modo claro/oscuro (Toaster)
+const ESTILO_ERROR = { fontFamily: 'Montserrat, sans-serif' }; // colores según el modo claro/oscuro (Toaster)
 
 const MAX_NOMBRE = 50;
 const MAX_DESCRIPCION = 255;

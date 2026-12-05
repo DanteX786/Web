@@ -667,25 +667,14 @@ export const RemisionesView: React.FC<RemisionProps> = ({ dark = false, rolInici
 
         {/* MODAL DE CONFIRMACIÓN DE ELIMINACIÓN */}
         {idParaEliminar && (
-          <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 24 }}>
-            <div style={{ background: '#1E1E1E', borderRadius: 16, width: '100%', maxWidth: 420, padding: 32, textAlign: 'center', border: `1px solid rgba(255,255,255,0.08)`, boxShadow: '0 20px 40px rgba(0,0,0,0.6)' }}>
-              <div style={{ width: 64, height: 64, borderRadius: '50%', background: '#FEE2E2', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 20px', color: DANGER }}>
-                <AlertTriangle size={32} />
-              </div>
-              <h3 style={{ fontSize: 20, fontWeight: 800, color: '#F8F9FA', margin: '0 0 12px' }}>¿Eliminar la remisión {idParaEliminar}?</h3>
-              <div style={{ background: '#FDEDED', color: DANGER, padding: '12px 16px', borderRadius: 10, fontSize: 13, fontWeight: 600, marginBottom: 24, border: '1px solid #FCA5A5' }}>
-                Se eliminarán también sus prendas, los insumos enviados y su historial de estados.
-              </div>
-              <div style={{ display: 'flex', gap: 12 }}>
-                <button onClick={() => setIdParaEliminar(null)} style={{ flex: 1, backgroundColor: '#2A2A2A', color: '#F8F9FA', border: 'none', borderRadius: 10, padding: '12px', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>
-                  Cancelar
-                </button>
-                <button onClick={confirmarEliminacion} style={{ flex: 1, backgroundColor: DANGER, color: '#FFF', border: 'none', borderRadius: 10, padding: '12px', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>
-                  Sí, eliminar
-                </button>
-              </div>
-            </div>
-          </div>
+          <ConfirmDialog
+            titulo={`¿Eliminar la remisión ${idParaEliminar}?`}
+            mensaje="Se eliminarán también sus prendas, los insumos enviados y su historial de estados."
+            confirmarLabel="Sí, eliminar"
+            onCancel={() => setIdParaEliminar(null)}
+            onConfirm={confirmarEliminacion}
+            dark={dark}
+          />
         )}
 
         {/* MODAL DE RECHAZO (pide el motivo) */}

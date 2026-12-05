@@ -102,7 +102,7 @@ export default function App() {
   if (tokenActivacion) {
     return (
       <>
-        <Toaster position="top-right" richColors />
+        <Toaster position="top-right" richColors theme={dark ? 'dark' : 'light'} />
         <ActivarCuentaView
           token={tokenActivacion}
           onActivada={(u) => { quitarTokenDeLaUrl(); setUsuario(u); setMensajeLogin(''); setCurrentView(vistaInicial(u)); }}
@@ -116,7 +116,7 @@ export default function App() {
   if (currentView === 'landing') {
     return (
       <>
-        <Toaster position="top-right" richColors />
+        <Toaster position="top-right" richColors theme={dark ? 'dark' : 'light'} />
         <LandingPage
           onNavigateToLogin={() => setCurrentView('login')}
           onNavigateToLicencias={() => { setCurrentView('licencias'); window.scrollTo({ top: 0 }); }}
@@ -134,7 +134,7 @@ export default function App() {
   if (!isAuthenticated) {
     return (
       <>
-        <Toaster position="top-right" richColors />
+        <Toaster position="top-right" richColors theme={dark ? 'dark' : 'light'} />
         <AuthView
           key={mensajeLogin}
           mensajeInicial={mensajeLogin}
@@ -167,7 +167,7 @@ export default function App() {
       userId={usuario?.id ?? ''}
       puedeVer={(vista) => puedeVer(usuario, vista)}
     >
-      <Toaster position="top-right" richColors />
+      <Toaster position="top-right" richColors theme={dark ? 'dark' : 'light'} />
 
       {vistaPermitida && (<>
       {/* MÓDULO PRINCIPAL */}
