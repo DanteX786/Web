@@ -9,7 +9,6 @@ import { coincideBusqueda } from '../../../shared/utils/busqueda';
 import { exportarExcel, subtituloExportacion } from '../../../shared/utils/excel';
 import { ModuleHeader } from '../../produccion/components/ui';
 import { insumoEnviadoService, type InsumoEnviado } from '../services/insumoEnviadoService';
-import { remisionService, type Remision } from '../../ventas/services/remisionService';
 import {
   UNIDADES_INSUMO, cargarSugerenciasInsumos, problemaInsumo, requiereEspecificacion, separarNombre, unirNombre,
 } from '../utils/insumosEnviados';
@@ -21,7 +20,7 @@ const DANGER_BG  = "#FDECEA";
 const DANGER_TXT = "#721c24";
 const SUCCESS    = "#28A745";
 
-// Mientras la remisión esté en uno de estos estados se pueden registrar o corregir insumos
+// Mientras la remisión esté en uno de estos estados se pueden corregir o eliminar insumos
 const ESTADOS_EDITABLES = ['Pendiente', 'Aprobada', 'En producción'];
 
 export const IdBadge: React.FC<{ id: string }> = ({ id }) => (
@@ -161,15 +160,14 @@ export const InsumosEnviadosView: React.FC<InsumosEnviadosViewProps> = ({ dark =
   const [busqueda, setBusqueda] = useState('');
 
   const [insumos, setInsumos] = useState<InsumoEnviado[]>([]);
-  const [remisiones, setRemisiones] = useState<Remision[]>([]);
   const [cargando, setCargando] = useState(true);
   const [guardando, setGuardando] = useState(false);
 
-  // modalEdit = null: cerrado | 'nuevo': crear | InsumoEnviado: editar ese
-  const [modalEdit, setModalEdit] = useState<InsumoEnviado | 'nuevo' | null>(null);
+  // Aquí solo se editan y eliminan: los insumos enviados se registran desde la remisión (crear o editar remisión).
+  // modalEdit = null: cerrado | InsumoEnviado: editar ese
+  const [modalEdit, setModalEdit] = useState<InsumoEnviado | null>(null);
   const [modalDelete, setModalDelete] = useState<InsumoEnviado | null>(null);
 
-  const [formRemision, setFormRemision] = useState('');
   const [formNombre, setFormNombre] = useState('');
   const [formEspecificacion, setFormEspecificacion] = useState('');
   const [sugerencias, setSugerencias] = useState<string[]>([]);
@@ -179,9 +177,7 @@ export const InsumosEnviadosView: React.FC<InsumosEnviadosViewProps> = ({ dark =
   useEffect(() => {
     const cargar = async () => {
       try {
-        const [lista, rems] = await Promise.all([insumoEnviadoService.listar(), remisionService.listar()]);
-        setInsumos(lista);
-        setRemisiones(rems);
+        setInsumos(await insumoEnviadoService.listar());
       } catch (error) {
         toast.error(`No se pudieron cargar los insumos enviados: ${mensajeError(error)}`);
       } finally {
@@ -196,21 +192,10 @@ export const InsumosEnviadosView: React.FC<InsumosEnviadosViewProps> = ({ dark =
     if (modalEdit && sugerencias.length === 0) cargarSugerenciasInsumos().then(setSugerencias);
   }, [modalEdit]);
 
-  const remisionesAbiertas = remisiones.filter(r => ESTADOS_EDITABLES.includes(r.estado));
   const esEditable = (item: InsumoEnviado) => ESTADOS_EDITABLES.includes(item.estado_remision ?? '');
-
-  const handleOpenNuevo = () => {
-    setModalEdit('nuevo');
-    setFormRemision(remisionesAbiertas[0]?.id_remision ?? '');
-    setFormNombre('');
-    setFormEspecificacion('');
-    setFormCantidad('');
-    setFormUnidad('Unidad');
-  };
 
   const handleOpenEdit = (item: InsumoEnviado) => {
     setModalEdit(item);
-    setFormRemision(item.id_remision);
     const { insumo, especificacion } = separarNombre(item.nombre);
     setFormNombre(insumo);
     setFormEspecificacion(especificacion);
@@ -219,16 +204,13 @@ export const InsumosEnviadosView: React.FC<InsumosEnviadosViewProps> = ({ dark =
   };
 
   const handleSaveEdit = async () => {
-    if (modalEdit === 'nuevo' && !formRemision) {
-      toast.error('Elige la remisión asociada');
-      return;
-    }
+    if (!modalEdit) return;
     const problema = problemaInsumo(formNombre, formEspecificacion, Number(formCantidad || 0), formUnidad);
     if (problema) {
       toast.error(problema);
       return;
     }
-    if (modalEdit && modalEdit !== 'nuevo' && Number(formCantidad) < modalEdit.cantidad_usada) {
+    if (Number(formCantidad) < modalEdit.cantidad_usada) {
       toast.error(`Ya se usaron ${modalEdit.cantidad_usada} ${modalEdit.unidad} en producción: la cantidad no puede ser menor.`);
       return;
     }
@@ -236,15 +218,9 @@ export const InsumosEnviadosView: React.FC<InsumosEnviadosViewProps> = ({ dark =
     setGuardando(true);
     try {
       const datos = { nombre: unirNombre(formNombre, formEspecificacion), cantidad: Number(formCantidad), unidad: formUnidad };
-      if (modalEdit === 'nuevo') {
-        const nuevo = await insumoEnviadoService.crear({ ...datos, id_remision: formRemision });
-        setInsumos([nuevo, ...insumos]);
-        toast.success(`Insumo ${nuevo.id_insumo_enviado} registrado en la remisión ${nuevo.id_remision}`);
-      } else if (modalEdit) {
-        const actualizado = await insumoEnviadoService.actualizar(modalEdit.id_insumo_enviado, datos);
-        setInsumos(insumos.map(i => i.id_insumo_enviado === actualizado.id_insumo_enviado ? actualizado : i));
-        toast.success('Insumo enviado actualizado');
-      }
+      const actualizado = await insumoEnviadoService.actualizar(modalEdit.id_insumo_enviado, datos);
+      setInsumos(insumos.map(i => i.id_insumo_enviado === actualizado.id_insumo_enviado ? actualizado : i));
+      toast.success('Insumo enviado actualizado');
       setModalEdit(null);
     } catch (error) {
       toast.error(mensajeError(error));
@@ -319,14 +295,10 @@ export const InsumosEnviadosView: React.FC<InsumosEnviadosViewProps> = ({ dark =
       {/* ENCABEZADO (misma distribución que los demás módulos) */}
       <ModuleHeader
         title="Insumos enviados por cliente"
-        subtitle="Materias primas que manda el cliente con cada remisión. Lo disponible baja al asignarlas en producción."
+        subtitle="Materias primas que manda el cliente con cada remisión; se registran al crear o editar la remisión. Lo disponible baja al asignarlas en producción."
         search={busqueda}
         onSearch={setBusqueda}
         excel={{ onClick: descargarExcel, cantidad: insumosFiltrados.length }}
-        onAdd={handleOpenNuevo}
-        addLabel="Registrar insumo"
-        addDisabled={remisionesAbiertas.length === 0}
-        addTitle={remisionesAbiertas.length === 0 ? 'No hay remisiones abiertas' : undefined}
         dark={dark}
       />
 
@@ -417,10 +389,10 @@ export const InsumosEnviadosView: React.FC<InsumosEnviadosViewProps> = ({ dark =
       </div>
       )}
 
-      {/* MODAL CREAR / EDITAR */}
+      {/* MODAL EDITAR */}
       {modalEdit && (
         <Modal
-          title={modalEdit === 'nuevo' ? 'Registrar Insumo Enviado' : `Editar Insumo ${modalEdit.id_insumo_enviado}`}
+          title={`Editar Insumo ${modalEdit.id_insumo_enviado}`}
           icon={<Package size={16} color={GOLD} />}
           onClose={() => setModalEdit(null)}
           onSave={guardando ? undefined : handleSaveEdit}
@@ -428,16 +400,8 @@ export const InsumosEnviadosView: React.FC<InsumosEnviadosViewProps> = ({ dark =
           maxWidth="500px"
         >
           <Field label="Remisión asociada" dark={dark}>
-            {modalEdit === 'nuevo' ? (
-              <select value={formRemision} onChange={(e) => setFormRemision(e.target.value)} style={inputEstilo}>
-                {remisionesAbiertas.map(r => (
-                  <option key={r.id_remision} value={r.id_remision}>{r.id_remision} · {r.cliente} ({r.estado})</option>
-                ))}
-              </select>
-            ) : (
-              <input type="text" disabled value={`${modalEdit.id_remision} · ${modalEdit.cliente ?? ''}`}
-                style={{ ...inputEstilo, backgroundColor: dark ? '#333' : '#EAEAEA', color: subtle, cursor: 'not-allowed' }} />
-            )}
+            <input type="text" disabled value={`${modalEdit.id_remision} · ${modalEdit.cliente ?? ''}`}
+              style={{ ...inputEstilo, backgroundColor: dark ? '#333' : '#EAEAEA', color: subtle, cursor: 'not-allowed' }} />
           </Field>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
             <Field label="Insumo" dark={dark}>
@@ -466,7 +430,7 @@ export const InsumosEnviadosView: React.FC<InsumosEnviadosViewProps> = ({ dark =
           <div style={{ fontSize: 11, color: subtle }}>
             Se guarda como «{unirNombre(formNombre || 'Insumo', formEspecificacion) }». La especificación es obligatoria para Unidad, Paquete y Carrete.
           </div>
-          {modalEdit !== 'nuevo' && modalEdit.cantidad_usada > 0 && (
+          {modalEdit.cantidad_usada > 0 && (
             <div style={{ fontSize: 12, color: subtle }}>
               Ya se usaron <b>{modalEdit.cantidad_usada} {modalEdit.unidad}</b> en producción; la cantidad no puede quedar por debajo de eso.
             </div>

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Eye, Mail, Pencil, UsersRound, UserCog, Loader2 } from 'lucide-react';
+import { Eye, Mail, Pencil, UserCog, UsersRound, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { mensajeError } from '../../../shared/utils/api';
@@ -14,6 +14,7 @@ import {
   GOLD, INFO, SUCCESS, WARNING, DANGER, FONT, tema, estiloInput, fechaHora, coincide,
   IdBadge, Pill, ActionCircleBtn, TableShell, FilaMensaje, Modal, Field, ModuleHeader, Paginacion, Kpi, ConfirmDialog,
 } from '../../produccion/components/ui';
+import { Modal as ModalDetalle } from '../../ventas/views/RemisionesView';
 
 interface Props {
   dark?: boolean;
@@ -357,30 +358,87 @@ export default function UsuariosView({ dark = false }: Props) {
 
       <Paginacion pagina={pagina} total={totalPaginas} registros={filtrados.length} porPagina={POR_PAGINA} onCambiar={setPagina} dark={dark} />
 
-      {detalle && (
-        <Modal title={`Usuario ${detalle.id_usuario}`} icon={<UsersRound size={16} color={GOLD} />} onClose={() => setDetalle(null)} dark={dark} maxWidth="520px">
-          {fila('Tipo', detalle.tipo_usuario)}
-          {fila(detalle.tipo_usuario === 'Cliente' ? 'NIT / documento' : 'ID de empleado', detalle.id_origen)}
-          {fila(detalle.tipo_documento ? nombreTipoDocumento(detalle.tipo_documento) : 'Identificación', detalle.documento)}
-          {fila('Nombre', detalle.nombre)}
-          {fila('Correo', detalle.correo)}
-          {fila('Teléfono', detalle.telefono)}
-          {fila('Dirección', detalle.direccion)}
-          {fila('Rol', detalle.rol)}
-          {fila('Estado', detalle.estado)}
-          {fila('Cuenta', <Pill texto={detalle.estado_cuenta} color={COLOR_CUENTA[detalle.estado_cuenta]} bg={`${COLOR_CUENTA[detalle.estado_cuenta]}1F`} />)}
-          {fila('Origen', detalle.origen)}
-          {fila('Creado por', detalle.creado_por_nombre)}
-          {fila('Fecha de creación', fechaHora(detalle.fecha_creacion))}
-          {fila('Última invitación', detalle.fecha_invitacion ? fechaHora(detalle.fecha_invitacion) : null)}
-          {fila('Activó su cuenta', detalle.fecha_activacion ? fechaHora(detalle.fecha_activacion) : null)}
-          {detalle.tipo_usuario === 'Cliente' && fila('Aceptó tratamiento de datos',
-            detalle.acepto_tratamiento_datos && detalle.fecha_aceptacion_datos ? `Sí, ${fechaHora(detalle.fecha_aceptacion_datos)}` : 'No')}
-          <p style={{ fontSize: 11, color: t.subtle, margin: '14px 0 0' }}>
-            Para cambiar sus datos usa el botón de editar (lápiz) de la tabla.
-          </p>
-        </Modal>
-      )}
+      {detalle && (() => {
+        const chip = (texto: string, color: string) => (
+          <span style={{ fontSize: 12, fontWeight: 700, padding: '2px 8px', borderRadius: 6, backgroundColor: `${color}1F`, color }}>{texto}</span>
+        );
+        const valor = (texto: React.ReactNode, fuerte = false) => (
+          <span style={{ fontSize: 13, fontWeight: fuerte ? 800 : 600, color: t.fg, overflowWrap: 'anywhere' }}>{texto ?? '—'}</span>
+        );
+        const esCliente = detalle.tipo_usuario === 'Cliente';
+        const historial: [string, string, string][] = [
+          ['Creación', fechaHora(detalle.fecha_creacion), detalle.origen === 'Autoregistro' ? 'Se registró desde la página' : (detalle.creado_por_nombre ?? 'El taller')],
+          ['Última invitación', detalle.fecha_invitacion ? fechaHora(detalle.fecha_invitacion) : '—', detalle.fecha_invitacion ? 'Enlace enviado al correo' : 'No se ha enviado'],
+          ['Activación de la cuenta', detalle.fecha_activacion ? fechaHora(detalle.fecha_activacion) : '—', detalle.fecha_activacion ? 'Creó su contraseña' : 'Pendiente'],
+          ...(esCliente ? [['Tratamiento de datos', detalle.fecha_aceptacion_datos ? fechaHora(detalle.fecha_aceptacion_datos) : '—',
+            detalle.acepto_tratamiento_datos ? 'Aceptó la política' : 'No ha aceptado'] as [string, string, string]] : []),
+        ];
+        const th: React.CSSProperties = { padding: '8px 12px', color: t.subtle, fontWeight: 700 };
+        const td: React.CSSProperties = { padding: '8px 12px', color: t.fg };
+        return (
+          <ModalDetalle title={`Detalle de Usuario ${detalle.id_usuario}`} icon={<UsersRound size={18} color={INFO} />} onClose={() => setDetalle(null)} dark={dark} maxWidth="750px">
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
+              {([
+                ['TIPO DE USUARIO', chip(detalle.tipo_usuario, esCliente ? GOLD : INFO)],
+                ['ESTADO', chip(detalle.estado, detalle.estado === 'Activo' ? SUCCESS : DANGER)],
+                ['CUENTA', chip(detalle.estado_cuenta, COLOR_CUENTA[detalle.estado_cuenta])],
+                ['NOMBRE', valor(detalle.nombre, true)],
+                [(detalle.tipo_documento ? nombreTipoDocumento(detalle.tipo_documento) : 'Identificación').toUpperCase(), valor(detalle.documento)],
+                [esCliente ? 'NIT / DOCUMENTO' : 'ID DE EMPLEADO', valor(detalle.id_origen)],
+                ['CORREO', valor(detalle.correo)],
+                ['TELÉFONO', valor(detalle.telefono)],
+                ['ROL', <span style={{ fontSize: 14, fontWeight: 800, color: GOLD }}>{detalle.rol}</span>],
+              ] as [string, React.ReactNode][]).map(([titulo, contenido]) => (
+                <div key={titulo} style={{ background: t.inputBg, padding: '12px 16px', borderRadius: 10, border: `1px solid ${t.border}`, minWidth: 0 }}>
+                  <span style={{ fontSize: 10, color: t.subtle, fontWeight: 700, display: 'block', marginBottom: 4 }}>{titulo}</span>
+                  {contenido}
+                </div>
+              ))}
+            </div>
+
+            <div style={{ padding: 12, borderRadius: 8, backgroundColor: t.inputBg, color: t.fg, fontSize: 12, fontWeight: 600 }}>
+              Dirección: {detalle.direccion || '—'}
+            </div>
+
+            {/* Acceso al aplicativo */}
+            <div style={{ marginTop: 8, padding: 12, backgroundColor: `${INFO}15`, borderRadius: 8, border: `1px solid ${INFO}40`, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Mail size={20} color={INFO} />
+              <div>
+                <span style={{ fontSize: 11, fontWeight: 700, color: INFO, display: 'block' }}>Acceso al aplicativo</span>
+                <span style={{ fontSize: 13, fontWeight: 800, color: t.fg }}>
+                  {detalle.estado_cuenta === 'Activa' ? 'Ya activó su cuenta y puede ingresar'
+                    : detalle.estado_cuenta === 'Invitado' ? 'Tiene una invitación pendiente por activar'
+                    : 'Todavía no tiene acceso'}
+                </span>
+              </div>
+            </div>
+
+            <div style={{ marginTop: 8 }}>
+              <h4 style={{ fontSize: 13, fontWeight: 800, color: t.fg, margin: '0 0 10px 0' }}>Historial de la cuenta</h4>
+              <div style={{ borderRadius: 8, overflow: 'hidden', border: `1px solid ${t.border}` }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 12 }}>
+                  <thead>
+                    <tr style={{ background: t.inputBg }}>
+                      <th style={th}>EVENTO</th>
+                      <th style={th}>FECHA</th>
+                      <th style={th}>DETALLE</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {historial.map(([evento, cuando, nota]) => (
+                      <tr key={evento} style={{ borderTop: `1px solid ${t.border}` }}>
+                        <td style={{ ...td, fontWeight: 600 }}>{evento}</td>
+                        <td style={td}>{cuando}</td>
+                        <td style={td}>{nota}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </ModalDetalle>
+        );
+      })()}
 
       {/* ============ EDITAR (empleado o cliente) ============ */}
       {editando && (
