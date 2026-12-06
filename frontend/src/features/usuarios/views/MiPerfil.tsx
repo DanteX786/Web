@@ -9,7 +9,7 @@ import {
   authService, nombreTipoDocumento, obtenerUsuario, type TipoTelefono, type Usuario,
 } from "../../auth/services/authService";
 import {
-  REGLAS_CONTRASENA, soloDigitos, validarConfirmacion, validarContacto, validarContrasenaNueva,
+  soloDigitos, validarConfirmacion, validarContacto, validarContrasenaNueva,
   validarCorreo, validarDireccion, validarNombre, validarTelefono,
 } from "../../auth/utils/validaciones";
 import { mensajeError } from "../../../shared/utils/api";
@@ -267,8 +267,12 @@ export default function MiPerfil({ dark }: { dark: boolean }) {
     : estadoActual === "incorrecta" || estadoActual === "error" ? avisoPass("mal", avisoActual)
     : null;
   const bordeActual = estadoActual === "correcta" ? SUCCESS : estadoActual === "incorrecta" ? DANGER : undefined;
-  const avisoNuevaUI = pass.nueva && pass.actual && pass.nueva === pass.actual
-    ? avisoPass("mal", "Debe ser diferente a la contraseña actual") : null;
+  // Igual que en el registro: texto en rojo con todo lo que le falta a la contraseña
+  const errorNueva = pass.nueva ? validarContrasenaNueva(pass.nueva) : null;
+  const avisoNuevaUI = errorNueva ? <Error msg={errorNueva} />
+    : pass.nueva && pass.actual && pass.nueva === pass.actual
+      ? <Error msg="Debe ser diferente a la contraseña actual" /> : null;
+  const bordeNueva = avisoNuevaUI ? DANGER : undefined;
   const coinciden = pass.confirmar.length > 0 && pass.nueva === pass.confirmar;
   const avisoConfirmarUI = !pass.confirmar ? null
     : coinciden ? avisoPass("ok", "Las contraseñas coinciden")
@@ -314,17 +318,7 @@ export default function MiPerfil({ dark }: { dark: boolean }) {
           <Tarjeta t={tema} titulo="Seguridad" icono={<Key size={15} color={GOLD} />}>
               <style>{"@keyframes spin { to { transform: rotate(360deg); } }"}</style>
               {campoPass("actual", "Contraseña actual", avisoActualUI, bordeActual)}
-              {campoPass("nueva", "Nueva contraseña", avisoNuevaUI)}
-              <div style={{ background: surfaceBg, borderRadius: 8, padding: "10px 14px", marginBottom: 12, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
-                {REGLAS_CONTRASENA.map((r) => {
-                  const ok = r.cumple(pass.nueva);
-                  return (
-                    <div key={r.texto} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, fontWeight: 600, color: ok ? SUCCESS : subtle }}>
-                      <CheckCircle size={12} style={{ color: ok ? SUCCESS : subtle, opacity: ok ? 1 : 0.4 }} /> {r.texto}
-                    </div>
-                  );
-                })}
-              </div>
+              {campoPass("nueva", "Nueva contraseña", avisoNuevaUI, bordeNueva)}
               {campoPass("confirmar", "Confirmar nueva contraseña", avisoConfirmarUI, bordeConfirmar)}
               <div style={{ fontSize: 11, color: subtle, marginBottom: 12 }}>
                 Por seguridad, al cambiarla se cerrará tu sesión en todos los dispositivos.
